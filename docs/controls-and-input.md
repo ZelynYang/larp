@@ -12,11 +12,11 @@ Direct bindings are read from the same `controls.ini` used by the existing mode.
 
 Actions outside the indexed table use the named keys or `action_hash_XXXXXXXX` keys listed in `EXTRA_CATALOG`. They are resolved by the title at runtime and may not be registered in a given scene. The additional photo-mode action defaults to F12 because F6 is reserved for Larp's mouse-capture toggle. Binding cheat entry does not establish that text entry works.
 
-The direct bindings and keyboard prompt symbols are loaded at startup. After manually editing the file, restart the game. The existing F10 binding editor changes the gamepad-mapped profile, not the direct action bindings. Direct mode currently supports only the identified title build; other builds reject it rather than applying unverified offsets.
+The new-look F10 **Key bindings** tab edits grouped direct-action bindings, saves them to `controls.ini`, and updates the input and prompt bindings live. The classic Controls editor remains for the gamepad-mapped profile. Restart the game after editing the file outside the menu. Direct mode currently supports only the identified title build; other builds reject it rather than applying unverified offsets.
 
 Photo mode, document viewing, phone and the in-vehicle audio menu have separate bindings. Prefix an action with `photo_`, `document_`, `phone_` or `vehicle_audio_` in `controls.ini` to change a scene binding, for example `photo_action_435 = Q` or `document_input_game_menu_cancel = Tab`. Scene recognition and the title's handling of these bindings have not been verified in gameplay.
 
-Direct defaults include Q/E for previous/next vehicle radio, J/L for aircraft roll, I/K for nose down/up and H for the next-headlight action. R targets the map/photo right-stick action and X targets a precision-aim action. These particular effects and the aircraft input path remain unverified in gameplay.
+Direct defaults include Q/E for previous/next vehicle radio, J/L for aircraft roll, I/K for nose up/down and H for the next-headlight action. R targets the map/photo right-stick action and X targets a precision-aim action. These bindings have not all been individually verified in gameplay.
 
 Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our **Enhanced Fork (v2+)** adds Raw Input (`WM_INPUT`) mouse camera look, mouse triggers, scroll-wheel cycling, PC keyboard key-cap prompts, and customizable `controls.ini` keybinds.
 
