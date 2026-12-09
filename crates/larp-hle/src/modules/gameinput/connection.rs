@@ -101,4 +101,17 @@ mod tests {
         connected[FALLBACK] = false;
         assert_eq!(candidate(false, true, &slots, &connected), None);
     }
+
+    #[test]
+    fn claim_skips_disconnected_and_unknown_devices_before_fallback() {
+        let mut connected = [false; FALLBACK + 1];
+        connected[0] = true;
+        connected[FALLBACK] = true;
+        let slots = [None, Some(1), Some(FALLBACK), Some(0)];
+        assert_eq!(candidate(false, true, &slots, &connected), Some(3));
+        connected[0] = false;
+        assert_eq!(candidate(false, true, &slots, &connected), Some(2));
+        assert_eq!(candidate(true, true, &slots, &connected), None);
+        assert_eq!(candidate(false, false, &slots, &connected), None);
+    }
 }

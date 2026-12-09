@@ -2397,60 +2397,7 @@ fn os_clip_center(hwnd: windows_sys::Win32::Foundation::HWND) {
     if with_mock_os(|mock| mock.ops.push(MockOsOp::ClipCenter(hwnd as usize))).is_some() {
         return;
     }
-    if remote_session() { clip_remote_cursor(hwnd); } else { clip_cursor_to_client_center(hwnd); }
-}
-
-#[cfg(windows)]
-fn remote_session() -> bool {
-    #[cfg(test)]
-    if with_mock_os(|_| ()).is_some() { return false; }
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
-    // SAFETY: this system metric has no pointer arguments.
-    unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
-}
-
-#[cfg(windows)]
-fn clip_remote_cursor(hwnd: windows_sys::Win32::Foundation::HWND) {
-    use windows_sys::Win32::Foundation::{POINT, RECT};
-    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClientRect, SetCursorPos};
-    // SAFETY: the capture owner is a live window on this thread.
-    unsafe {
-        let mut rect = RECT::default();
-        if GetClientRect(hwnd, &mut rect) == 0 || rect.right <= rect.left || rect.bottom <= rect.top { return; }
-        let mut top_left = POINT { x: rect.left, y: rect.top };
-        let mut bottom_right = POINT { x: rect.right, y: rect.bottom };
-        if ClientToScreen(hwnd, &mut top_left) == 0 || ClientToScreen(hwnd, &mut bottom_right) == 0 { return; }
-        let clip = RECT { left: top_left.x, top: top_left.y, right: bottom_right.x, bottom: bottom_right.y };
-        let _ = SetCursorPos((clip.left + clip.right) / 2, (clip.top + clip.bottom) / 2);
-        let _ = ClipCursor(&clip);
-    }
-}
-
-#[cfg(windows)]
-fn remote_delta(x: i32, y: i32, width: i32, height: i32) -> Option<(i32, i32)> {
-    if width <= 0 || height <= 0 { return None; }
-    Some((x - width / 2, y - height / 2))
-}
-
-#[cfg(windows)]
-fn remote_mouse_motion(hwnd: windows_sys::Win32::Foundation::HWND, lparam: isize) -> Option<(i32, i32)> {
-    use windows_sys::Win32::Foundation::{POINT, RECT};
-    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, SetCursorPos};
-    // SAFETY: the capture owner is a live window on this thread.
-    unsafe {
-        let mut rect = RECT::default();
-        if GetClientRect(hwnd, &mut rect) == 0 { return None; }
-        let x = (lparam & 0xffff) as i16 as i32;
-        let y = ((lparam >> 16) & 0xffff) as i16 as i32;
-        let delta = remote_delta(x, y, rect.right - rect.left, rect.bottom - rect.top)?;
-        if delta != (0, 0) {
-            let mut center = POINT { x: (rect.right - rect.left) / 2, y: (rect.bottom - rect.top) / 2 };
-            if ClientToScreen(hwnd, &mut center) != 0 { let _ = SetCursorPos(center.x, center.y); }
-        }
-        Some(delta)
-    }
+    clip_cursor_to_client_center(hwnd);
 }
 
 #[cfg(windows)]
@@ -2884,10 +2831,6 @@ pub fn handle_window_message(
     }
 
     match message {
-        wm::WM_MOUSEMOVE if remote_session() && owns_capture(target) && !menu_open => {
-            if let Some((dx, dy)) = remote_mouse_motion(hwnd, lparam) { accumulate_mouse_motion(dx, dy); }
-            false
-        }
         wm::WM_SIZE | wm::WM_MOVE => {
             if owns_capture(target) {
                 os_clip_center(hwnd);
@@ -3121,7 +3064,6 @@ pub fn handle_window_message(
             if !owns_capture(target) {
                 return false;
             }
-            if remote_session() { return false; }
             if let Some((dx, dy)) = os_raw_mouse_delta(lparam) {
                 accumulate_mouse_motion(dx, dy);
             }
@@ -3705,15 +3647,6 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
-    #[test]
-    fn remote_pointer_motion_is_relative_to_the_recentred_client() {
-        assert_eq!(remote_delta(640, 360, 1280, 720), Some((0, 0)));
-        assert_eq!(remote_delta(652, 353, 1280, 720), Some((12, -7)));
-        assert_eq!(remote_delta(0, 0, 0, 720), None);
-        assert_eq!(remote_delta(0, 0, 1280, 0), None);
-    }
-
     static MOUSE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
@@ -3741,6 +3674,28 @@ mod tests {
         assert_eq!(map.get("sensitivity").map(String::as_str), Some("2.5"));
         assert_eq!(map.get("jump").map(String::as_str), Some("E"));
         assert_eq!(map.get("sprint").map(String::as_str), Some("LSHIFT"));
+    }
+
+    #[test]
+    fn action_edits_round_trip_without_changing_scene_or_gamepad_bindings() {
+        let dir = std::env::temp_dir().join(format!("larp-action-roundtrip-{}", std::process::id()));
+        let path = dir.join("controls.ini");
+        let mut text = "[Controls]\r\naction_51 = Z\r\nrt = Mouse4\r\nphoto_action_435 = Q\r\n".to_owned();
+        let mut entries = parse_ini_text(&text);
+        edit_action_values(&mut entries, &mut text, &[(51, "Mouse1".to_owned()), (52, "Mouse2".to_owned())]);
+        save_atomic(&path, &text).unwrap();
+        let loaded = parse_ini_text(&read_controls(&path).unwrap());
+        assert_eq!(loaded, entries);
+        assert!(!loaded.contains_key("action_51"));
+        assert_eq!(loaded.get("photo_action_435").map(String::as_str), Some("Q"));
+        assert_eq!(build_bindings(&loaded).right_trigger_vk, 0x05);
+        let actions = build_action_bindings(&loaded).unwrap();
+        assert_eq!(actions.iter().find(|action| action.name == "input_attack").unwrap().sources,
+            vec![(1.0, super::super::actions::Source::Key(0x01))]);
+        assert_eq!(actions.iter().find(|action| action.name == "input_aim").unwrap().sources,
+            vec![(1.0, super::super::actions::Source::Key(0x02))]);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     /// A controls.ini in UTF-16 (PowerShell 5's `>` and `Out-File`, Notepad's
@@ -4766,6 +4721,8 @@ mod tests {
         thread_hidden_by_hwnd: usize,
         mnk_live_enabled: bool,
         rebind_capturing: bool,
+        rebind_action_capture: bool,
+        rebind_mouse_vk: u8,
         map_released: bool,
         menu_open: bool,
         menu_capture: u8,
@@ -4794,6 +4751,8 @@ mod tests {
                 thread_hidden_by_hwnd: thread_hidden_by_hwnd(),
                 mnk_live_enabled: MNK_LIVE_ENABLED.load(Ordering::Relaxed),
                 rebind_capturing: REBIND_CAPTURING.load(Ordering::Relaxed),
+                rebind_action_capture: REBIND_ACTION_CAPTURE.load(Ordering::Relaxed),
+                rebind_mouse_vk: REBIND_MOUSE_VK.load(Ordering::Relaxed),
                 map_released: MAP_RELEASED.load(Ordering::Relaxed),
                 menu_open: crate::settings::is_open(),
                 menu_capture: MENU_CAPTURE.load(Ordering::Relaxed),
@@ -4805,6 +4764,8 @@ mod tests {
             };
             MNK_LIVE_ENABLED.store(true, Ordering::Relaxed);
             REBIND_CAPTURING.store(false, Ordering::Relaxed);
+            REBIND_ACTION_CAPTURE.store(false, Ordering::Relaxed);
+            REBIND_MOUSE_VK.store(0, Ordering::Relaxed);
             MAP_RELEASED.store(false, Ordering::Relaxed);
             crate::settings::set_menu_open_for_test(false);
             MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
@@ -4833,6 +4794,8 @@ mod tests {
             set_thread_hidden_by_hwnd_for_test(self.thread_hidden_by_hwnd);
             MNK_LIVE_ENABLED.store(self.mnk_live_enabled, Ordering::Relaxed);
             REBIND_CAPTURING.store(self.rebind_capturing, Ordering::Relaxed);
+            REBIND_ACTION_CAPTURE.store(self.rebind_action_capture, Ordering::Relaxed);
+            REBIND_MOUSE_VK.store(self.rebind_mouse_vk, Ordering::Relaxed);
             MAP_RELEASED.store(self.map_released, Ordering::Relaxed);
             crate::settings::set_menu_open_for_test(self.menu_open);
             MENU_CAPTURE.store(self.menu_capture, Ordering::Relaxed);
@@ -4842,6 +4805,33 @@ mod tests {
             RAW_DY.store(self.raw_dy, Ordering::Relaxed);
             WHEEL_ACCUM.store(self.wheel_accum, Ordering::Relaxed);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn action_rebinding_captures_mouse_and_wheel_without_changing_classic_capture() {
+        use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+
+        let _guard = MOUSE_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _mock = MockOsGuard::install();
+        let _reset = CaptureStateReset::save_and_reset(false);
+        let hwnd = 0x7101usize as windows_sys::Win32::Foundation::HWND;
+        crate::settings::set_menu_open_for_test(true);
+        set_capturing_action_rebind();
+        for (message, wparam, expected) in [
+            (wm::WM_LBUTTONDOWN, 0, 0x01),
+            (wm::WM_RBUTTONDOWN, 0, 0x02),
+            (wm::WM_MBUTTONDOWN, 0, 0x04),
+            (wm::WM_MOUSEWHEEL, 120usize << 16, 0x07),
+            (wm::WM_MOUSEWHEEL, (u16::from_ne_bytes((-120i16).to_ne_bytes()) as usize) << 16, 0x0a),
+        ] {
+            assert!(handle_window_message(hwnd, message, wparam, 0));
+            assert_eq!(take_rebind_mouse_vk(), Some(expected));
+        }
+        assert_eq!(MOUSE_BUTTONS.load(Ordering::Relaxed), 0);
+        set_capturing_rebind(true);
+        assert!(!handle_window_message(hwnd, wm::WM_LBUTTONDOWN, 0, 0));
+        assert_eq!(take_rebind_mouse_vk(), None);
     }
 
     #[test]
@@ -5566,6 +5556,9 @@ mod tests {
         RAW_DX.store(0, Ordering::Relaxed);
         RAW_DY.store(0, Ordering::Relaxed);
 
+        assert!(!handle_window_message(hwnd_a, wm::WM_MOUSEMOVE, 0, (25 << 16) | 50));
+        assert_eq!(RAW_DX.load(Ordering::Relaxed), 0);
+        assert_eq!(RAW_DY.load(Ordering::Relaxed), 0);
         assert!(!handle_window_message(hwnd_b, wm::WM_INPUT, 0, 0xCAFE));
         assert!(!handle_window_message(
             std::ptr::null_mut(),

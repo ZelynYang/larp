@@ -476,6 +476,32 @@ fn mapped_right_trigger_preserves_other_controller_inputs() {
     assert_eq!(with_keys(physical, &PadState::default()), physical);
 }
 
+#[test]
+fn mapped_controls_leave_unrelated_pad_inputs_and_release_back_to_physical_values() {
+    let physical = PadState {
+        buttons: A | B,
+        left_trigger: 0.4,
+        right_trigger: 0.6,
+        left_x: -0.5,
+        left_y: 0.7,
+        right_x: 0.2,
+        right_y: -0.3,
+    };
+    let mapped = PadState {
+        buttons: X,
+        right_trigger: 1.0,
+        left_x: 1.0,
+        ..PadState::default()
+    };
+    assert_eq!(with_keys(physical, &mapped), PadState {
+        buttons: A | B | X,
+        right_trigger: 1.0,
+        left_x: 1.0,
+        ..physical
+    });
+    assert_eq!(with_keys(physical, &PadState::default()), physical);
+}
+
 /// The performance panel's key, F9 (`larp_gpu::overlay::perf`): each
 /// press shows the next size or hides the panel.
 /// The title is not given the key.
