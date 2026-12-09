@@ -978,7 +978,8 @@ impl HostInput {
                     if !self.pressed.iter().any(|k| k.virtual_key == key.virtual_key) { self.pressed.push(*key); }
                 }
             }
-            self.held = keys.to_vec();
+            self.held.clear();
+            self.held.extend_from_slice(keys);
         } else {
             self.held.clear();
             self.pressed.clear();
@@ -999,13 +1000,20 @@ pub(super) fn reset_gestures() {
     GESTURE_EPOCH.fetch_add(1, Ordering::Release);
 }
 
-fn sample() -> (Vec<KeyState>, Vec<(KeyState, Instant)>, bool) {
-    let mut h = HOST.lock().unwrap_or_else(|e| e.into_inner());
-    let mut keys = std::mem::take(&mut h.pressed);
+fn sample(host: &Mutex<HostInput>, keys: &mut Vec<KeyState>, presses: &mut Vec<(KeyState, Instant)>) -> Option<bool> {
+    let mut h = match host.try_lock() {
+        Ok(h) => h,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return None, // Pending edges stay queued for the next tick.
+    };
+    keys.clear();
+    keys.append(&mut h.pressed);
     for key in &h.held {
         if !keys.iter().any(|k| k.virtual_key == key.virtual_key) { keys.push(*key); }
     }
-    (keys, std::mem::take(&mut h.key_presses), h.allowed)
+    presses.clear();
+    std::mem::swap(presses, &mut h.key_presses);
+    Some(h.allowed)
 }
 
 const SPRINT_DOUBLE_TAP: Duration = Duration::from_millis(300);
@@ -1194,19 +1202,21 @@ fn scene_at_input_tick(base: usize, escape_held: bool, escape_pressed: bool) -> 
         let slots = ((base + CONTEXT_SLOTS) as *const u32).read_unaligned().min(0x100);
         let user = u32::from(((base + CONTEXT_USER) as *const u8).read());
         let top: unsafe extern "C" fn(*mut u32, u32, u32) = std::mem::transmute(base + CONTEXT_TOP);
-        let mut contexts = Vec::with_capacity(slots as usize);
+        let mut contexts = [0; 0x100];
+        let mut count = 0;
         for slot in 0..slots {
             let mut hash = 0;
             top(&mut hash, user, slot);
-            if hash != 0 { contexts.push(hash); }
+            if hash != 0 { contexts[count] = hash; count += 1; }
         }
+        let contexts = &contexts[..count];
         thread_local! {
             static PHOTO_ORIGIN: std::cell::RefCell<PhotoDialogOrigin> = std::cell::RefCell::new(PhotoDialogOrigin::default());
             static FRONTEND_ORIGIN: std::cell::RefCell<FrontendDialogOrigin> = std::cell::RefCell::new(FrontendDialogOrigin::default());
         }
         let now = Instant::now();
-        let scene = PHOTO_ORIGIN.with(|origin| origin.borrow_mut().classify(&contexts, escape_held, escape_pressed, now));
-        FRONTEND_ORIGIN.with(|origin| origin.borrow_mut().classify(&contexts, scene, now))
+        let scene = PHOTO_ORIGIN.with(|origin| origin.borrow_mut().classify(contexts, escape_held, escape_pressed, now));
+        FRONTEND_ORIGIN.with(|origin| origin.borrow_mut().classify(contexts, scene, now))
     }
 }
 
@@ -1470,17 +1480,66 @@ unsafe extern "C" fn frame(_: *mut larp_loader::callhook::Regs) {
     }
 }
 
-fn transitions(previous: &mut BTreeMap<u32, f32>, current: &BTreeMap<u32, f32>) -> Vec<(u32, f32)> {
-    let mut writes: Vec<_> = current.iter().map(|(&hash, &value)| (hash, value)).collect();
-    writes.extend(previous.keys().filter(|h| !current.contains_key(h)).map(|&h| (h, 0.0)));
-    previous.clone_from(current);
-    writes
+#[derive(Default)]
+struct ActionValues(Vec<(u32, f32)>);
+
+impl ActionValues {
+    fn insert(&mut self, hash: u32, value: f32) {
+        match self.0.binary_search_by_key(&hash, |&(key, _)| key) {
+            Ok(index) => self.0[index].1 = value,
+            Err(index) => self.0.insert(index, (hash, value)),
+        }
+    }
+
+    fn get(&self, hash: &u32) -> Option<&f32> {
+        self.0.binary_search_by_key(hash, |&(key, _)| key).ok().map(|index| &self.0[index].1)
+    }
+}
+
+struct FrameScratch {
+    keys: Vec<KeyState>,
+    presses: Vec<(KeyState, Instant)>,
+    filtered: Vec<KeyState>,
+    current: ActionValues,
+    previous: ActionValues,
+    writes: Vec<(u32, f32)>,
+}
+
+impl Default for FrameScratch {
+    fn default() -> Self {
+        let actions = ACTION_COUNT + EXTRA_CATALOG.len();
+        Self {
+            keys: Vec::with_capacity(256),
+            presses: Vec::new(),
+            filtered: Vec::with_capacity(256),
+            current: ActionValues(Vec::with_capacity(actions)),
+            previous: ActionValues(Vec::with_capacity(actions)),
+            writes: Vec::with_capacity(actions * 2),
+        }
+    }
+}
+
+fn transitions(previous: &mut ActionValues, current: &mut ActionValues, writes: &mut Vec<(u32, f32)>) {
+    writes.clear();
+    writes.extend_from_slice(&current.0);
+    writes.extend(previous.0.iter().filter(|(hash, _)| current.get(hash).is_none()).map(|&(hash, _)| (hash, 0.0)));
+    std::mem::swap(previous, current);
 }
 
 fn update() {
+    thread_local! {
+        static SCRATCH: std::cell::RefCell<FrameScratch> = std::cell::RefCell::new(FrameScratch::default());
+    }
+    SCRATCH.with(|scratch| {
+        if let Ok(mut scratch) = scratch.try_borrow_mut() { update_with_scratch(&mut scratch); }
+    });
+}
+
+fn update_with_scratch(scratch: &mut FrameScratch) {
     let base = BASE.load(Ordering::Acquire);
     if base == 0 { return; }
-    let (keys, key_presses, allowed) = sample();
+    let FrameScratch { keys, presses: key_presses, filtered, current, previous, writes } = scratch;
+    let Some(allowed) = sample(&HOST, keys, key_presses) else { return };
     let (buttons, dx, dy, wheel) = mouse::action_motion();
     let enabled = allowed && mouse::mnk_enabled();
     let seat = if enabled { crate::vehicle::seat() } else { crate::vehicle::Seat::None };
@@ -1489,22 +1548,31 @@ fn update() {
     let claimed = |key: &KeyState| menu.is_some_and(|binding| binding.sources.iter().any(|&(sign, source)| {
         sign > 0.0 && matches!(source, Source::Key(vk) if mouse::bound_vk_held(&[*key], 0, vk))
     }));
-    let keys_without_menu = (seat != crate::vehicle::Seat::None && keys.iter().any(&claimed))
-        .then(|| keys.iter().copied().filter(|key| !claimed(key)).collect::<Vec<_>>());
-    let action_keys = keys_without_menu.as_deref().unwrap_or(&keys);
+    filtered.clear();
+    let action_keys = if seat != crate::vehicle::Seat::None && keys.iter().any(&claimed) {
+        filtered.extend(keys.iter().copied().filter(|key| !claimed(key)));
+        filtered.as_slice()
+    } else { keys.as_slice() };
     let Some(hashes) = HASHES.get() else { return };
-    let escape_held = mouse::bound_vk_held(&keys, 0, 0x1b);
+    let escape_held = mouse::bound_vk_held(keys, 0, 0x1b);
     let escape_pressed = key_presses.iter().any(|(key, _)| key.virtual_key == 0x1b);
     let scene = scene_at_input_tick(base, escape_held, escape_pressed);
     CURRENT_SCENE.store(scene as u8, Ordering::Release);
     let (bindings, _) = effective_bindings(scene, Arc::clone(&base_bindings), hashes);
-    PROMPT_PUBLICATION.lock().unwrap_or_else(|e| e.into_inner()).update(scene, base_bindings, || {
-        if !larp_game::prompts::update_action_keys(binding_prompts(&bindings, hashes)) { return false; }
-        larp_game::prompts::phone_button_actions((scene == Scene::Phone).then_some([hashes[433], hashes[434], hashes[443], hashes[444]]));
-        larp_game::prompts::photo_button_actions((scene == Scene::Photo).then_some([hashes[65], hashes[66], hashes[6], hashes[7], hashes[435], hashes[436], hashes[423], hashes[424]]));
-        larp_game::prompts::vehicle_audio_actions((scene == Scene::VehicleAudio).then_some([hashes[393], hashes[443], hashes[444], hashes[450], hashes[799], hashes[800]]));
-        true
-    });
+    let publication = match PROMPT_PUBLICATION.try_lock() {
+        Ok(publication) => Some(publication),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    };
+    if let Some(mut publication) = publication {
+        publication.update(scene, base_bindings, || {
+            if !larp_game::prompts::update_action_keys(binding_prompts(&bindings, hashes)) { return false; }
+            larp_game::prompts::phone_button_actions((scene == Scene::Phone).then_some([hashes[433], hashes[434], hashes[443], hashes[444]]));
+            larp_game::prompts::photo_button_actions((scene == Scene::Photo).then_some([hashes[65], hashes[66], hashes[6], hashes[7], hashes[435], hashes[436], hashes[423], hashes[424]]));
+            larp_game::prompts::vehicle_audio_actions((scene == Scene::VehicleAudio).then_some([hashes[393], hashes[443], hashes[444], hashes[450], hashes[799], hashes[800]]));
+            true
+        });
+    }
     let on_map = scene != Scene::Photo && crate::mapmouse::is_map_active();
     let map_events = on_map && crate::mapmouse::native_events_available();
     let world_mouse = mouse::mouse_captured() && !on_map && crate::mousehook::camera_live();
@@ -1516,13 +1584,13 @@ fn update() {
         static PHONE_TOGGLE: std::cell::RefCell<PhoneToggleGate> = std::cell::RefCell::new(PhoneToggleGate::default());
     }
     let allow_dialog_cancel = PHOTO_DIALOG.with(|gate| gate.borrow_mut().allow_cancel(matches!(scene, Scene::PhotoDialog | Scene::FrontendDialog), escape_held));
-    let enter_held = mouse::bound_vk_held(&keys, 0, 0x0d);
+    let enter_held = mouse::bound_vk_held(keys, 0, 0x0d);
     let allow_dialog_confirm = FRONTEND_CONFIRM.with(|gate| gate.borrow_mut().allow_cancel(scene == Scene::FrontendDialog, enter_held));
     let phone = scene == Scene::Phone;
-    let phone_key_held = binding_value(&bindings, hashes, 56, &keys, buttons) > 0.0
-        || (phone && [375, 387, 397, 426].into_iter().any(|index| binding_value(&bindings, hashes, index, &keys, buttons) > 0.0));
+    let phone_key_held = binding_value(&bindings, hashes, 56, keys, buttons) > 0.0
+        || (phone && [375, 387, 397, 426].into_iter().any(|index| binding_value(&bindings, hashes, index, keys, buttons) > 0.0));
     let phone_wait_release = PHONE_TOGGLE.with(|gate| gate.borrow_mut().update(phone, phone_key_held));
-    let mut current = BTreeMap::new();
+    current.0.clear();
     if enabled {
         for binding in bindings.iter() {
             let Some(hash) = resolved_hash(&binding.name, hashes) else { continue };
@@ -1551,7 +1619,6 @@ fn update() {
     thread_local! {
         static SPRINT: std::cell::RefCell<SprintGesture> = std::cell::RefCell::new(SprintGesture::default());
         static SPRINT_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-        static PREVIOUS: std::cell::RefCell<BTreeMap<u32, f32>> = const { std::cell::RefCell::new(BTreeMap::new()) };
         static MAP_HELD: std::cell::Cell<[bool; 2]> = const { std::cell::Cell::new([false; 2]) };
     }
     let epoch = GESTURE_EPOCH.load(Ordering::Acquire);
@@ -1561,19 +1628,19 @@ fn update() {
     let value = |index: usize| hashes.get(index).and_then(|hash| current.get(hash)).copied().unwrap_or(0.0);
     let moving = value(65) != 0.0 || value(66) != 0.0 || value(70) - value(69) != 0.0 || value(68) - value(67) != 0.0;
     let sources = target_binding(&bindings, hashes, 48).map_or(&[][..], |binding| binding.sources.as_slice());
-    if SPRINT.with(|s| s.borrow_mut().update(sources, &key_presses, moving, enabled && !on_map)) {
+    if SPRINT.with(|s| s.borrow_mut().update(sources, key_presses, moving, enabled && !on_map)) {
         current.insert(hashes[48], 1.0);
     }
     let map_held = [517, 519].map(|index| map_events && enabled && target_binding(&bindings, hashes, index)
-        .is_some_and(|binding| evaluate(binding, &keys, 0, 0.0, 0.0, 0) > 0.0));
+        .is_some_and(|binding| evaluate(binding, keys, 0, 0.0, 0.0, 0) > 0.0));
     let before = MAP_HELD.with(|held| held.replace(map_held));
     for (index, operation) in [crate::mapmouse::Operation::Waypoint, crate::mapmouse::Operation::Marker].into_iter().enumerate() {
         if map_held[index] && !before[index] { crate::mapmouse::queue_operation(operation, None); }
     }
-    let writes = PREVIOUS.with(|p| transitions(&mut p.borrow_mut(), &current));
+    transitions(previous, current, writes);
     // SAFETY: the hash-checked title API accepts a registered action and finite value.
     let set: unsafe extern "system" fn(u32, u32, f32) -> bool = unsafe { std::mem::transmute(base + SET_ACTION) };
-    for (hash, value) in writes {
+    for &(hash, value) in writes.iter() {
         for group in [0, 1, 2] {
             // SAFETY: called on the title input thread with its own action hash.
             unsafe { set(group, hash, value); }
@@ -1843,9 +1910,94 @@ mod tests {
 
     #[test]
     fn released_actions_are_reset_once() {
-        let mut previous = BTreeMap::new();
-        assert_eq!(transitions(&mut previous, &BTreeMap::from([(5, 1.0)])), [(5, 1.0)]);
-        assert_eq!(transitions(&mut previous, &BTreeMap::new()), [(5, 0.0)]);
-        assert!(transitions(&mut previous, &BTreeMap::new()).is_empty());
+        let mut previous = ActionValues::default();
+        let mut current = ActionValues::default();
+        let mut writes = Vec::new();
+        current.insert(5, 1.0);
+        transitions(&mut previous, &mut current, &mut writes);
+        assert_eq!(writes, [(5, 1.0)]);
+        current.0.clear();
+        transitions(&mut previous, &mut current, &mut writes);
+        assert_eq!(writes, [(5, 0.0)]);
+        current.0.clear();
+        transitions(&mut previous, &mut current, &mut writes);
+        assert!(writes.is_empty());
+    }
+
+    #[test]
+    fn contended_sample_defers_without_losing_double_taps() {
+        let host = Mutex::new(HostInput::default());
+        let mut keys = Vec::new();
+        let mut presses = Vec::new();
+        let now = Instant::now();
+        let shift = KeyState { virtual_key: 0xa0, ..KeyState::default() };
+        let mut locked = host.lock().unwrap();
+        locked.publish_at(&[shift], true, now);
+        locked.publish_at(&[], true, now + Duration::from_millis(40));
+        locked.publish_at(&[shift], true, now + Duration::from_millis(100));
+        locked.publish_at(&[], true, now + Duration::from_millis(140));
+        assert_eq!(sample(&host, &mut keys, &mut presses), None);
+        drop(locked);
+        assert_eq!(sample(&host, &mut keys, &mut presses), Some(true));
+        assert_eq!(keys, [shift]);
+        assert_eq!(presses.len(), 2);
+        assert!(SprintGesture::default().update(&[(1.0, Source::Key(0x10))], &presses, true, true));
+        assert_eq!(sample(&host, &mut keys, &mut presses), Some(true));
+        assert!(keys.is_empty());
+        assert!(presses.is_empty());
+    }
+
+    #[test]
+    fn frame_buffers_are_reused_across_key_and_action_changes() {
+        let host = Mutex::new(HostInput::default());
+        let mut scratch = FrameScratch::default();
+        let keys_ptr = scratch.keys.as_ptr();
+        let filtered_ptr = scratch.filtered.as_ptr();
+        let writes_ptr = scratch.writes.as_ptr();
+        let current_ptr = scratch.current.0.as_ptr();
+        let previous_ptr = scratch.previous.0.as_ptr();
+        for frame in 0..128 {
+            let key = KeyState { virtual_key: b'A' + (frame % 20) as u8, ..KeyState::default() };
+            host.lock().unwrap().publish_at(&[key], true, Instant::now());
+            assert_eq!(sample(&host, &mut scratch.keys, &mut scratch.presses), Some(true));
+            scratch.filtered.clear();
+            scratch.filtered.extend_from_slice(&scratch.keys);
+            scratch.current.0.clear();
+            scratch.current.insert(frame % 5, 1.0);
+            scratch.current.insert(frame % 5, 0.5);
+            transitions(&mut scratch.previous, &mut scratch.current, &mut scratch.writes);
+            assert_eq!(scratch.writes[0], (frame % 5, 0.5));
+            assert_eq!(scratch.keys.as_ptr(), keys_ptr);
+            assert_eq!(scratch.filtered.as_ptr(), filtered_ptr);
+            assert_eq!(scratch.writes.as_ptr(), writes_ptr);
+            assert!(scratch.current.0.as_ptr() == current_ptr || scratch.current.0.as_ptr() == previous_ptr);
+            assert!(scratch.previous.0.as_ptr() == current_ptr || scratch.previous.0.as_ptr() == previous_ptr);
+        }
+    }
+
+    #[test]
+    fn action_values_match_the_previous_order_and_release_semantics() {
+        let mut previous = ActionValues::default();
+        let mut current = ActionValues::default();
+        let mut writes = Vec::new();
+        let mut expected_previous = BTreeMap::new();
+        let mut state = 0x47a3_2b19u32;
+        for _ in 0..500 {
+            let mut expected = BTreeMap::new();
+            current.0.clear();
+            for _ in 0..32 {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                if state & 1 == 0 { continue; }
+                let hash = (state >> 8) % 40;
+                let value = ((state >> 16) % 3 + 1) as f32;
+                current.insert(hash, value);
+                expected.insert(hash, value);
+            }
+            let mut expected_writes: Vec<_> = expected.iter().map(|(&hash, &value)| (hash, value)).collect();
+            expected_writes.extend(expected_previous.keys().filter(|hash| !expected.contains_key(hash)).map(|&hash| (hash, 0.0)));
+            transitions(&mut previous, &mut current, &mut writes);
+            assert_eq!(writes, expected_writes);
+            expected_previous = expected;
+        }
     }
 }
