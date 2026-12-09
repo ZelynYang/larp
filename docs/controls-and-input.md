@@ -2,11 +2,26 @@
 
 ---
 
-## 1. Mouse & Keyboard (`LARP_CONTROLS=auto|mnk|pad`)
+## 1. Mouse & Keyboard (`LARP_CONTROLS=auto|direct|mnk|pad`)
+
+`F10` → Controls → Control mode offers **Keyboard & Mouse** (`direct`) and **Gamepad-mapped keyboard** (`mnk`). The latter retains the original controller mapping and its controls profiles. Direct mode normally sends configured input to the title's action identifiers. Attack, aircraft controls, the vehicle left-direction key, and supported equipment-wheel inputs use the existing gamepad reading path. Mapped inputs are combined with each connected controller, so the title-visible button, trigger or stick state changes while those keys are active. These routes need gameplay validation.
+
+The equipment wheel's open actions use the left shoulder. Its known radial axes, slot controls and face-button sources use the corresponding gamepad inputs while the wheel is open. The native game chooses which wheel to show; the code does not detect a motorcycle target. Some named quick-select actions have no verified controller equivalent and remain direct actions.
+
+Direct bindings are read from the same `controls.ini` used by the existing mode. Use an action name such as `input_jump = Space`, or its numeric alias such as `action_49 = Space`. Separate alternatives with commas, prefix an axis source with `-` to reverse it, and use `none` to unbind. Mouse sources include `Mouse1` through `Mouse5`, `MouseX`, `MouseY`, `WheelUp` and `WheelDown`. The default catalog and numeric aliases are in `crates/larp-hle/src/modules/gameinput/actions.rs`. Unidentified actions and many inferred defaults have not been individually verified in gameplay.
+
+Actions outside the indexed table use the named keys or `action_hash_XXXXXXXX` keys listed in `EXTRA_CATALOG`. They are resolved by the title at runtime and may not be registered in a given scene. The additional photo-mode action defaults to F12 because F6 is reserved for Larp's mouse-capture toggle. Binding cheat entry does not establish that text entry works.
+
+The direct bindings and keyboard prompt symbols are loaded at startup. After manually editing the file, restart the game. The existing F10 binding editor changes the gamepad-mapped profile, not the direct action bindings. Direct mode currently supports only the identified title build; other builds reject it rather than applying unverified offsets.
+
+Photo mode, document viewing, phone and the in-vehicle audio menu have separate bindings. Prefix an action with `photo_`, `document_`, `phone_` or `vehicle_audio_` in `controls.ini` to change a scene binding, for example `photo_action_435 = Q` or `document_input_game_menu_cancel = Tab`. Scene recognition and the title's handling of these bindings have not been verified in gameplay.
+
+Direct defaults include Q/E for previous/next vehicle radio, J/L for aircraft roll, I/K for nose down/up and H for the next-headlight action. R targets the map/photo right-stick action and X targets a precision-aim action. These particular effects and the aircraft input path remain unverified in gameplay.
 
 Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our **Enhanced Fork (v2+)** adds Raw Input (`WM_INPUT`) mouse camera look, mouse triggers, scroll-wheel cycling, PC keyboard key-cap prompts, and customizable `controls.ini` keybinds.
 
 ### Capturing & Releasing the Mouse
+- In a Windows Remote Desktop session, mouse look temporarily uses centred window-pointer movement instead of Raw Input. The pointer is confined to the game window while captured.
 - In `auto`, an active physical controller takes priority. Keyboard/mouse mapping returns after the last active pad has been idle for 300 ms, or immediately when it disconnects. `mnk` keeps the configured bindings available regardless of past controller input.
 - While captured, a sampled short button/trigger press remains available to the next current pad reading for up to 100 ms. This does not change key bindings, extend mouse movement or generate repeated presses.
 - **Capture mouse:** Wait for startup shader compilation to finish, then **left-click inside the game window** (when no controller is active, or anytime when `LARP_CONTROLS=mnk`).

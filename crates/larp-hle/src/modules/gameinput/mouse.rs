@@ -33,6 +33,7 @@ use super::{
 pub enum ControlsMode {
     Auto,
     Mnk,
+    Direct,
     Pad,
 }
 
@@ -46,6 +47,7 @@ pub fn controls_mode() -> ControlsMode {
             .to_ascii_lowercase();
         match v.as_str() {
             "mnk" | "kbm" | "kb" | "mouse" | "keyboard" => ControlsMode::Mnk,
+            "direct" => ControlsMode::Direct,
             "pad" | "controller" | "gamepad" => ControlsMode::Pad,
             _ => ControlsMode::Auto,
         }
@@ -66,6 +68,11 @@ static RAW_DX: AtomicI32 = AtomicI32::new(0);
 static RAW_DY: AtomicI32 = AtomicI32::new(0);
 static WHEEL_ACCUM: AtomicI32 = AtomicI32::new(0);
 static MOUSE_BUTTONS: AtomicU32 = AtomicU32::new(0);
+static ACTION_PRESSED: AtomicU32 = AtomicU32::new(0);
+static TRIGGER_PRESSED: AtomicU32 = AtomicU32::new(0);
+static WHEEL_PAD_DX: AtomicI32 = AtomicI32::new(0);
+static WHEEL_PAD_DY: AtomicI32 = AtomicI32::new(0);
+static WHEEL_PAD_SCROLL: AtomicI32 = AtomicI32::new(0);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
 static RAW_INPUT_HWND: Mutex<usize> = Mutex::new(0);
 static CAPTURE_HWND: AtomicUsize = AtomicUsize::new(0);
@@ -74,6 +81,7 @@ static CAPTURE_STATE_LOCK: Mutex<()> = Mutex::new(());
 static STORE_INIT: AtomicBool = AtomicBool::new(false);
 static MNK_LIVE_ENABLED: AtomicBool = AtomicBool::new(true);
 static REBIND_CAPTURING: AtomicBool = AtomicBool::new(false);
+static REBIND_ACTION_CAPTURE: AtomicBool = AtomicBool::new(false);
 static REBIND_MOUSE_VK: AtomicU8 = AtomicU8::new(0);
 static CONFIG_REV: AtomicU64 = AtomicU64::new(0);
 static SENS_BITS: AtomicU32 = AtomicU32::new(0);
@@ -547,7 +555,7 @@ struct Bindings {
     flight: FlightBinds,
 }
 
-fn parse_vk(name: &str) -> Option<u8> {
+pub(crate) fn parse_vk(name: &str) -> Option<u8> {
     let s = name.trim().to_ascii_uppercase();
     if s.len() == 1 {
         let b = s.as_bytes()[0];
@@ -633,7 +641,7 @@ fn parse_vk(name: &str) -> Option<u8> {
     }
 }
 
-fn vk_name(vk: u8) -> String {
+pub(crate) fn vk_name(vk: u8) -> String {
     if vk.is_ascii_uppercase() || vk.is_ascii_digit() {
         return (vk as char).to_string();
     }
@@ -643,6 +651,8 @@ fn vk_name(vk: u8) -> String {
         0x04 => "Mouse3".to_owned(),
         0x05 => "Mouse4".to_owned(),
         0x06 => "Mouse5".to_owned(),
+        0x07 => "WheelUp".to_owned(),
+        0x0A => "WheelDown".to_owned(),
         0x20 => "Space".to_owned(),
         0x10 => "Shift".to_owned(),
         0xA0 => "LShift".to_owned(),
@@ -1263,6 +1273,116 @@ fn load_config() -> Arc<Bindings> {
     })
 }
 
+fn build_action_bindings(custom: &HashMap<String, String>) -> Result<Vec<super::actions::Binding>, String> {
+    let mut entries = HashMap::new();
+    for &(name, _, default, _, aliases) in super::actions::CATALOG {
+        let value = custom.get(name).or_else(|| aliases.iter().find_map(|alias| custom.get(*alias)));
+        entries.insert(name.to_owned(), value.map_or(default, String::as_str).to_owned());
+    }
+    for &(name, default) in super::actions::EXTRA_CATALOG {
+        entries.insert(name.to_owned(), custom.get(name).map_or(default, String::as_str).to_owned());
+    }
+    for (name, value) in custom {
+        if (name.starts_with("input_") || name.starts_with("action_hash_")) && !entries.contains_key(name) {
+            entries.insert(name.clone(), value.clone());
+        }
+    }
+    super::actions::build(&entries)
+}
+
+#[test]
+fn direct_action_alias_overrides_the_default_without_changing_gamepad_bindings() {
+    let custom = HashMap::from([("action_51".to_owned(), "Z".to_owned()), ("rt".to_owned(), "Mouse4".to_owned())]);
+    let direct = build_action_bindings(&custom).unwrap();
+    let attack = direct.iter().find(|binding| binding.name == "input_attack").unwrap();
+    assert_eq!(attack.sources, vec![(1.0, super::actions::Source::Key(b'Z'))]);
+    let pad = build_bindings(&custom);
+    assert_eq!(pad.right_trigger_vk, 0x05);
+}
+
+#[test]
+fn additional_actions_accept_user_overrides_and_numeric_aliases() {
+    let custom = HashMap::from([
+        ("action_535".to_owned(), "E".to_owned()),
+        ("action_hash_c294bf44".to_owned(), "G".to_owned()),
+    ]);
+    let bindings = build_action_bindings(&custom).unwrap();
+    for (name, vk) in [("input_interact_lockon_pos_alternate", b'E'), ("action_hash_c294bf44", b'G')] {
+        let binding = bindings.iter().find(|binding| binding.name == name).unwrap();
+        assert_eq!(binding.sources, vec![(1.0, super::actions::Source::Key(vk))]);
+    }
+}
+
+pub(super) fn validate_actions() -> Result<(), String> {
+    let guard = store().lock().unwrap_or_else(|e| e.into_inner());
+    build_action_bindings(&guard.entries)?;
+    for (name, value) in &guard.entries {
+        if name.starts_with("photo_input_") || name.starts_with("photo_action_")
+            || name.starts_with("photo_dialog_input_") || name.starts_with("photo_dialog_action_")
+            || name.starts_with("frontend_dialog_input_") || name.starts_with("frontend_dialog_action_")
+            || name.starts_with("document_input_") || name.starts_with("document_action_")
+            || name.starts_with("phone_input_") || name.starts_with("phone_action_")
+            || name.starts_with("vehicle_audio_input_") || name.starts_with("vehicle_audio_action_") {
+            super::actions::parse_sources(value).map_err(|e| format!("{name}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn scene_config() -> HashMap<String, String> {
+    store().lock().unwrap_or_else(|e| e.into_inner()).entries.clone()
+}
+
+pub(super) fn action_bindings() -> Arc<Vec<super::actions::Binding>> {
+    if !STORE_INIT.load(Ordering::Acquire) { let _ = store(); }
+    thread_local! {
+        static CACHE: std::cell::RefCell<Option<(u64, Arc<Vec<super::actions::Binding>>)>> = const { std::cell::RefCell::new(None) };
+    }
+    let rev = CONFIG_REV.load(Ordering::Acquire);
+    CACHE.with(|cell| {
+        if let Some((cached, bindings)) = &*cell.borrow() && *cached == rev { return Arc::clone(bindings); }
+        let guard = store().lock().unwrap_or_else(|e| e.into_inner());
+        let bindings = Arc::new(build_action_bindings(&guard.entries).unwrap_or_else(|error| {
+            tracing::error!(%error, "invalid direct action bindings");
+            Vec::new()
+        }));
+        let current = CONFIG_REV.load(Ordering::Acquire);
+        *cell.borrow_mut() = Some((current, Arc::clone(&bindings)));
+        bindings
+    })
+}
+
+pub(super) fn action_buttons() -> u32 {
+    let pressed = TRIGGER_PRESSED.swap(0, Ordering::Relaxed);
+    if mouse_captured() && !crate::mapmouse::is_map_active() { MOUSE_BUTTONS.load(Ordering::Relaxed) | pressed } else { 0 }
+}
+
+pub(super) fn action_motion() -> (u32, f32, f32, i32) {
+    let dx = RAW_DX.swap(0, Ordering::Relaxed) as f32;
+    let dy = RAW_DY.swap(0, Ordering::Relaxed) as f32;
+    let wheel = WHEEL_ACCUM.swap(0, Ordering::Relaxed);
+    let pressed = ACTION_PRESSED.swap(0, Ordering::Relaxed);
+    if !mouse_captured() { return (0, 0.0, 0.0, 0); }
+    let scale = look_sensitivity() * 0.01;
+    (MOUSE_BUTTONS.load(Ordering::Relaxed) | pressed, dx * scale, dy * scale * if look_invert_y() { -1.0 } else { 1.0 }, wheel)
+}
+
+pub(super) fn wheel_pad_motion(active: bool) -> (f32, f32, i32) {
+    let dx = WHEEL_PAD_DX.swap(0, Ordering::Relaxed) as f32;
+    let dy = WHEEL_PAD_DY.swap(0, Ordering::Relaxed) as f32;
+    let scroll = WHEEL_PAD_SCROLL.swap(0, Ordering::Relaxed);
+    if !active || !mouse_captured() { return (0.0, 0.0, 0); }
+    let (x, y) = smooth_mouse_stick(dx, dy, camera_look_sensitivity(), look_invert_y());
+    (x, y, scroll)
+}
+
+fn note_direct_press(button: u32) {
+    if controls_mode() == ControlsMode::Direct {
+        ACTION_PRESSED.fetch_or(button, Ordering::Relaxed);
+        TRIGGER_PRESSED.fetch_or(button, Ordering::Relaxed);
+    }
+}
+
 fn mutate_and_save(f: impl FnOnce(&mut LiveStore)) -> Result<PathBuf, String> {
     let (path, text) = {
         let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
@@ -1281,8 +1401,14 @@ pub(crate) fn controls_path() -> PathBuf {
 }
 
 pub(crate) fn set_capturing_rebind(capturing: bool) {
+    REBIND_ACTION_CAPTURE.store(false, Ordering::Relaxed);
     REBIND_CAPTURING.store(capturing, Ordering::Relaxed);
     REBIND_MOUSE_VK.store(0, Ordering::Relaxed);
+}
+
+pub(crate) fn set_capturing_action_rebind() {
+    set_capturing_rebind(true);
+    REBIND_ACTION_CAPTURE.store(true, Ordering::Relaxed);
 }
 
 pub(crate) fn take_rebind_mouse_vk() -> Option<u8> {
@@ -1436,6 +1562,30 @@ pub(crate) fn clear_control(control_key: &str) -> Result<PathBuf, String> {
         s.raw_text = upsert_ini_key(&s.raw_text, meta.key, meta.aliases, "none");
         mark_custom(s);
     })
+}
+
+pub(crate) fn action_binding(index: usize) -> String {
+    let (key, _, default, _, aliases) = super::actions::CATALOG[index];
+    let guard = store().lock().unwrap_or_else(|e| e.into_inner());
+    guard.entries.get(key).or_else(|| aliases.iter().find_map(|alias| guard.entries.get(*alias)))
+        .cloned().unwrap_or_else(|| default.to_owned())
+}
+
+pub(crate) fn set_action_values(values: &[(usize, String)]) -> Result<PathBuf, String> {
+    for (index, value) in values {
+        if *index >= super::actions::CATALOG.len() { return Err(format!("unknown action: {index}")); }
+        super::actions::parse_sources(value)?;
+    }
+    mutate_and_save(|s| edit_action_values(&mut s.entries, &mut s.raw_text, values))
+}
+
+fn edit_action_values(entries: &mut HashMap<String, String>, text: &mut String, values: &[(usize, String)]) {
+    for (index, value) in values {
+        let (key, _, _, _, aliases) = super::actions::CATALOG[*index];
+        for alias in aliases { entries.remove(*alias); }
+        entries.insert(key.to_owned(), value.clone());
+        *text = upsert_ini_key(text, key, aliases, value);
+    }
 }
 
 /// The key text of a control as the F10 Controls tab has it now, for the
@@ -1999,6 +2149,11 @@ pub(super) fn discard_motion() {
     RAW_DX.store(0, Ordering::Relaxed);
     RAW_DY.store(0, Ordering::Relaxed);
     WHEEL_ACCUM.store(0, Ordering::Relaxed);
+    ACTION_PRESSED.store(0, Ordering::Relaxed);
+    TRIGGER_PRESSED.store(0, Ordering::Relaxed);
+    WHEEL_PAD_DX.store(0, Ordering::Relaxed);
+    WHEEL_PAD_DY.store(0, Ordering::Relaxed);
+    WHEEL_PAD_SCROLL.store(0, Ordering::Relaxed);
     // F10 / other blocked input stops calling `mnk_pad`, which is what
     // otherwise clears this. Leave it set and the F10 Controls row (and
     // `[` / `]` adjustment) would read the ADS-scaled sensitivity.
@@ -2242,7 +2397,72 @@ fn os_clip_center(hwnd: windows_sys::Win32::Foundation::HWND) {
     if with_mock_os(|mock| mock.ops.push(MockOsOp::ClipCenter(hwnd as usize))).is_some() {
         return;
     }
-    clip_cursor_to_client_center(hwnd);
+    if remote_session() { clip_remote_cursor(hwnd); } else { clip_cursor_to_client_center(hwnd); }
+}
+
+#[cfg(windows)]
+fn remote_session() -> bool {
+    #[cfg(test)]
+    if with_mock_os(|_| ()).is_some() { return false; }
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
+    // SAFETY: this system metric has no pointer arguments.
+    unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
+}
+
+#[cfg(windows)]
+fn clip_remote_cursor(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClientRect, SetCursorPos};
+    // SAFETY: the capture owner is a live window on this thread.
+    unsafe {
+        let mut rect = RECT::default();
+        if GetClientRect(hwnd, &mut rect) == 0 || rect.right <= rect.left || rect.bottom <= rect.top { return; }
+        let mut top_left = POINT { x: rect.left, y: rect.top };
+        let mut bottom_right = POINT { x: rect.right, y: rect.bottom };
+        if ClientToScreen(hwnd, &mut top_left) == 0 || ClientToScreen(hwnd, &mut bottom_right) == 0 { return; }
+        let clip = RECT { left: top_left.x, top: top_left.y, right: bottom_right.x, bottom: bottom_right.y };
+        let _ = SetCursorPos((clip.left + clip.right) / 2, (clip.top + clip.bottom) / 2);
+        let _ = ClipCursor(&clip);
+    }
+}
+
+#[cfg(windows)]
+fn remote_delta(x: i32, y: i32, width: i32, height: i32) -> Option<(i32, i32)> {
+    if width <= 0 || height <= 0 { return None; }
+    Some((x - width / 2, y - height / 2))
+}
+
+#[cfg(windows)]
+fn remote_mouse_motion(hwnd: windows_sys::Win32::Foundation::HWND, lparam: isize) -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, SetCursorPos};
+    // SAFETY: the capture owner is a live window on this thread.
+    unsafe {
+        let mut rect = RECT::default();
+        if GetClientRect(hwnd, &mut rect) == 0 { return None; }
+        let x = (lparam & 0xffff) as i16 as i32;
+        let y = ((lparam >> 16) & 0xffff) as i16 as i32;
+        let delta = remote_delta(x, y, rect.right - rect.left, rect.bottom - rect.top)?;
+        if delta != (0, 0) {
+            let mut center = POINT { x: (rect.right - rect.left) / 2, y: (rect.bottom - rect.top) / 2 };
+            if ClientToScreen(hwnd, &mut center) != 0 { let _ = SetCursorPos(center.x, center.y); }
+        }
+        Some(delta)
+    }
+}
+
+#[cfg(windows)]
+fn accumulate_mouse_motion(dx: i32, dy: i32) {
+    RAW_DX.fetch_add(dx, Ordering::Relaxed);
+    RAW_DY.fetch_add(dy, Ordering::Relaxed);
+    if controls_mode() == ControlsMode::Direct {
+        WHEEL_PAD_DX.fetch_add(dx, Ordering::Relaxed);
+        WHEEL_PAD_DY.fetch_add(dy, Ordering::Relaxed);
+    }
+    if dx != 0 || dy != 0 { crate::vehicle::note_mouse_motion(); }
+    if !RIGHT_STICK_MOUSE_ACTIVE.load(Ordering::Relaxed) { crate::mousehook::add_motion(dx, dy); }
 }
 
 #[cfg(windows)]
@@ -2650,7 +2870,7 @@ pub fn handle_window_message(
         }
         if route.to_map && owns_window_focus(capture_hwnd(), raw_input_hwnd(), target) {
             crate::mapmouse::on_message(hwnd, message, wparam, lparam);
-            return false;
+            return controls_mode() == ControlsMode::Direct;
         }
     } else if (MAP_RELEASED.load(Ordering::Relaxed)
         || MENU_CAPTURE.load(Ordering::Relaxed) == MENU_CAP_OPEN)
@@ -2664,6 +2884,10 @@ pub fn handle_window_message(
     }
 
     match message {
+        wm::WM_MOUSEMOVE if remote_session() && owns_capture(target) && !menu_open => {
+            if let Some((dx, dy)) = remote_mouse_motion(hwnd, lparam) { accumulate_mouse_motion(dx, dy); }
+            false
+        }
         wm::WM_SIZE | wm::WM_MOVE => {
             if owns_capture(target) {
                 os_clip_center(hwnd);
@@ -2671,6 +2895,7 @@ pub fn handle_window_message(
             false
         }
         wm::WM_SETFOCUS => {
+            if controls_mode() == ControlsMode::Direct { super::actions::reset_gestures(); }
             if target != 0 {
                 let _ = register_raw_mouse_for(target);
             }
@@ -2681,6 +2906,7 @@ pub fn handle_window_message(
         }
         wm::WM_KILLFOCUS => {
             if owns_window_focus(capture_hwnd(), raw_input_hwnd(), target) {
+                if controls_mode() == ControlsMode::Direct { super::actions::reset_gestures(); }
                 MAP_RELEASED.store(false, Ordering::Relaxed);
                 MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
                 crate::mapmouse::on_focus_lost();
@@ -2691,6 +2917,7 @@ pub fn handle_window_message(
         wm::WM_ACTIVATE => {
             if (wparam & 0xFFFF) == 0 {
                 if owns_window_focus(capture_hwnd(), raw_input_hwnd(), target) {
+                    if controls_mode() == ControlsMode::Direct { super::actions::reset_gestures(); }
                     MAP_RELEASED.store(false, Ordering::Relaxed);
                     MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
                     crate::mapmouse::on_focus_lost();
@@ -2714,6 +2941,7 @@ pub fn handle_window_message(
                 cleared_raw_target || owns_window_focus(0, raw_input_hwnd(), target)
             };
             if target != 0 && owns_focus {
+                if controls_mode() == ControlsMode::Direct { super::actions::reset_gestures(); }
                 MAP_RELEASED.store(false, Ordering::Relaxed);
                 MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
                 crate::mapmouse::on_focus_lost();
@@ -2722,7 +2950,11 @@ pub fn handle_window_message(
             false
         }
         wm::WM_LBUTTONDOWN => {
-            if menu_open || REBIND_CAPTURING.load(Ordering::Relaxed) {
+            if REBIND_ACTION_CAPTURE.load(Ordering::Relaxed) {
+                REBIND_MOUSE_VK.store(0x01, Ordering::Relaxed);
+                return true;
+            }
+            if menu_open {
                 return false;
             }
             if !owns_capture(target) {
@@ -2733,6 +2965,7 @@ pub fn handle_window_message(
                 return false;
             }
             MOUSE_BUTTONS.fetch_or(MB_LEFT, Ordering::Relaxed);
+            note_direct_press(MB_LEFT);
             false
         }
         wm::WM_LBUTTONUP => {
@@ -2742,8 +2975,13 @@ pub fn handle_window_message(
             false
         }
         wm::WM_RBUTTONDOWN => {
+            if REBIND_ACTION_CAPTURE.load(Ordering::Relaxed) {
+                REBIND_MOUSE_VK.store(0x02, Ordering::Relaxed);
+                return true;
+            }
             if owns_capture(target) {
                 MOUSE_BUTTONS.fetch_or(MB_RIGHT, Ordering::Relaxed);
+                note_direct_press(MB_RIGHT);
             }
             false
         }
@@ -2760,6 +2998,7 @@ pub fn handle_window_message(
             }
             if owns_capture(target) {
                 MOUSE_BUTTONS.fetch_or(MB_MIDDLE, Ordering::Relaxed);
+                note_direct_press(MB_MIDDLE);
             }
             false
         }
@@ -2783,8 +3022,10 @@ pub fn handle_window_message(
             if owns_capture(target) {
                 if hi == 1 {
                     MOUSE_BUTTONS.fetch_or(MB_X1, Ordering::Relaxed);
+                    note_direct_press(MB_X1);
                 } else if hi == 2 {
                     MOUSE_BUTTONS.fetch_or(MB_X2, Ordering::Relaxed);
+                    note_direct_press(MB_X2);
                 }
             }
             false
@@ -2801,6 +3042,11 @@ pub fn handle_window_message(
             false
         }
         wm::WM_MOUSEWHEEL => {
+            if REBIND_ACTION_CAPTURE.load(Ordering::Relaxed) {
+                let delta = ((wparam >> 16) as u16) as i16;
+                if delta != 0 { REBIND_MOUSE_VK.store(if delta > 0 { 0x07 } else { 0x0A }, Ordering::Relaxed); }
+                return true;
+            }
             if owns_capture(target) {
                 let delta = ((wparam >> 16) as u16) as i16;
                 let signed = if WHEEL_INVERT.load(Ordering::Relaxed) {
@@ -2809,6 +3055,7 @@ pub fn handle_window_message(
                     i32::from(delta)
                 };
                 WHEEL_ACCUM.fetch_add(signed, Ordering::Relaxed);
+                if controls_mode() == ControlsMode::Direct { WHEEL_PAD_SCROLL.fetch_add(signed, Ordering::Relaxed); }
             }
             false
         }
@@ -2874,17 +3121,9 @@ pub fn handle_window_message(
             if !owns_capture(target) {
                 return false;
             }
+            if remote_session() { return false; }
             if let Some((dx, dy)) = os_raw_mouse_delta(lparam) {
-                // Relative motion
-                RAW_DX.fetch_add(dx, Ordering::Relaxed);
-                RAW_DY.fetch_add(dy, Ordering::Relaxed);
-                if dx != 0 || dy != 0 {
-                    crate::vehicle::note_mouse_motion();
-                }
-                // The direct camera's share (LARP_MOUSE_CAMERA=direct; nothing otherwise).
-                if !RIGHT_STICK_MOUSE_ACTIVE.load(Ordering::Relaxed) {
-                    crate::mousehook::add_motion(dx, dy);
-                }
+                accumulate_mouse_motion(dx, dy);
             }
             false
         }
@@ -2952,7 +3191,7 @@ fn smooth_mouse_stick(dx: f32, dy: f32, sens: f32, invert_y: bool) -> (f32, f32)
     ((vx * gain).clamp(-1.0, 1.0), (vy * gain).clamp(-1.0, 1.0))
 }
 
-fn bound_vk_held(keys: &[KeyState], mb: u32, vk: u8) -> bool {
+pub(super) fn bound_vk_held(keys: &[KeyState], mb: u32, vk: u8) -> bool {
     match vk {
         0x01 => mb & MB_LEFT != 0,
         0x02 => mb & MB_RIGHT != 0,
@@ -3466,6 +3705,15 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn remote_pointer_motion_is_relative_to_the_recentred_client() {
+        assert_eq!(remote_delta(640, 360, 1280, 720), Some((0, 0)));
+        assert_eq!(remote_delta(652, 353, 1280, 720), Some((12, -7)));
+        assert_eq!(remote_delta(0, 0, 0, 720), None);
+        assert_eq!(remote_delta(0, 0, 1280, 0), None);
+    }
+
     static MOUSE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
@@ -3962,6 +4210,22 @@ mod tests {
             let name = vk_name(vk);
             assert_eq!(parse_vk(&name), Some(vk), "round-trip failed for {vk:#x} ({name})");
         }
+    }
+
+    #[test]
+    fn action_edits_keep_controller_mapping_and_replace_aliases() {
+        let mut text = "rt = Mouse1\naction_51 = Z\ninput_move_lr = D, -A\n".to_owned();
+        let mut entries = parse_ini_text(&text);
+        edit_action_values(&mut entries, &mut text, &[(51, "Mouse2".into()), (65, "D, -J".into())]);
+        assert_eq!(entries.get("rt").map(String::as_str), Some("Mouse1"));
+        assert_eq!(entries.get("input_attack").map(String::as_str), Some("Mouse2"));
+        assert!(!entries.contains_key("action_51"));
+        assert_eq!(entries.get("input_move_lr").map(String::as_str), Some("D, -J"));
+        assert_eq!(parse_ini_text(&text), entries);
+        assert_eq!(build_bindings(&entries).right_trigger_vk, 0x01);
+        let direct = build_action_bindings(&entries).unwrap();
+        assert_eq!(direct.iter().find(|binding| binding.name == "input_attack").unwrap().sources,
+            super::super::actions::parse_sources("Mouse2").unwrap());
     }
 
     #[test]

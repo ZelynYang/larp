@@ -25,6 +25,8 @@ use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleExport, HleModule};
 
 pub mod mouse;
+pub(crate) mod actions;
+mod connection;
 mod haptics;
 mod taps;
 mod playstation;
@@ -32,6 +34,33 @@ mod ps5_trigger;
 mod script;
 mod sdl;
 mod stats;
+
+/// # Safety
+/// `base` must be the mapped image identified by `hash`, before its threads start.
+pub unsafe fn install_actions(hash: &str, base: usize) -> Result<(), String> {
+    // SAFETY: startup supplies the mapped title image and its original hash.
+    unsafe { actions::install(hash, base)?; }
+    if mouse::controls_mode() == mouse::ControlsMode::Direct {
+        // SAFETY: the direct-action installer accepted the identified image before title startup.
+        unsafe { connection::install(base)?; }
+    }
+    Ok(())
+}
+
+pub fn action_prompt_bindings() -> Vec<(u32, Vec<u32>)> { actions::prompt_bindings() }
+
+pub(crate) fn map_mouse_input(vk: Option<u8>, wheel: i32, norm: [f32; 2]) {
+    actions::map_mouse_input(vk, wheel, norm);
+}
+
+pub(crate) fn relative_look_counts(dx: f32, dy: f32) -> [f32; 2] {
+    if mouse::controls_mode() == mouse::ControlsMode::Direct { actions::camera_motion(dx, dy) } else { [dx, dy] }
+}
+
+pub fn keyboard_prompts_active() -> bool {
+    mouse::controls_mode() == mouse::ControlsMode::Direct && mouse::mnk_enabled()
+        && ACTIVITY.maps_keys(mouse::ControlsMode::Auto, HOST_PAD_USED.load(Ordering::Relaxed), now())
+}
 #[cfg(any(windows, test))]
 mod touchpad;
 
@@ -271,7 +300,7 @@ impl PadActivity {
     fn maps_keys(&self, mode: mouse::ControlsMode, ever_used: bool, now: u64) -> bool {
         match mode {
             mouse::ControlsMode::Auto => !self.0.iter().any(|until| now < until.load(Ordering::Relaxed)),
-            mouse::ControlsMode::Mnk => true,
+            mouse::ControlsMode::Mnk | mouse::ControlsMode::Direct => true,
             // Preserve the legacy keyboard stand-in in pad mode.
             mouse::ControlsMode::Pad => !ever_used,
         }
@@ -287,7 +316,7 @@ fn maps_keys() -> bool {
 #[cfg(test)]
 #[test]
 fn idle_or_disconnected_pads_hand_mapped_input_back_without_stealing_it_from_another_pad() {
-    use mouse::ControlsMode::{Auto, Mnk, Pad};
+    use mouse::ControlsMode::{Auto, Direct, Mnk, Pad};
     let activity = PadActivity::new();
     let pressed = PadState { buttons: A, ..Default::default() };
     activity.observe(0, &PadState { left_x: 0.1, ..Default::default() }, 10);
@@ -295,6 +324,7 @@ fn idle_or_disconnected_pads_hand_mapped_input_back_without_stealing_it_from_ano
     activity.observe(0, &pressed, 100);
     assert!(!activity.maps_keys(Auto, true, 101));
     assert!(activity.maps_keys(Mnk, true, 101));
+    assert!(activity.maps_keys(Direct, true, 101));
     // Polling a held, unchanged packet renews its priority.
     activity.observe(0, &pressed, 290_100);
     activity.observe(1, &pressed, 300_000);
@@ -427,6 +457,23 @@ fn with_keys(pad: PadState, keys: &PadState) -> PadState {
         right_x: or(pad.right_x, keys.right_x),
         right_y: or(pad.right_y, keys.right_y),
     }
+}
+
+#[test]
+fn mapped_right_trigger_preserves_other_controller_inputs() {
+    let physical = PadState {
+        buttons: A | LEFT_SHOULDER,
+        left_trigger: 0.7,
+        right_trigger: 0.3,
+        left_x: -0.4,
+        left_y: 0.5,
+        right_x: 0.6,
+        right_y: -0.2,
+    };
+    let mapped = PadState { right_trigger: 1.0, ..PadState::default() };
+    let combined = with_keys(physical, &mapped);
+    assert_eq!(combined, PadState { right_trigger: 1.0, ..physical });
+    assert_eq!(with_keys(physical, &PadState::default()), physical);
 }
 
 /// The performance panel's key, F9 (`larp_gpu::overlay::perf`): each
@@ -1013,7 +1060,20 @@ impl State {
             // must not all become one turn of the camera on hand-off.
             mouse::discard_motion();
         }
-        let typed = if mapped { fallback(&keys) } else { PadState::default() };
+        let direct = mouse::controls_mode() == mouse::ControlsMode::Direct;
+        if direct { actions::publish(&keys, mapped && mouse::mnk_enabled()); }
+        let typed = if mapped && direct {
+            let buttons = mouse::action_buttons();
+            let enabled = mouse::mnk_enabled();
+            let seat = if enabled { crate::vehicle::seat() } else { crate::vehicle::Seat::None };
+            let audio = enabled && actions::vehicle_audio_active();
+            let wheel_active = enabled && !audio && (crate::mousehook::refresh_radial_wheel_cache() || actions::wheel_opening(&keys, buttons, enabled));
+            let motion = mouse::wheel_pad_motion(wheel_active);
+            let mut pad = actions::direct_pad(&keys, buttons, seat, enabled, wheel_active, motion);
+            if !audio && !wheel_active && seat != crate::vehicle::Seat::AircraftPilot && mouse::mouse_captured() && !crate::mapmouse::is_map_active()
+                && actions::fire(&keys, buttons, enabled) { pad.right_trigger = 1.0; }
+            pad
+        } else if mapped { fallback(&keys) } else { PadState::default() };
         let capture = mapped && mouse::mouse_captured();
         let fallback = (!any_pad).then(PadState::default);
         for (slot, pad) in pads.into_iter().chain([fallback]).enumerate() {
@@ -1026,7 +1086,7 @@ impl State {
             let pad = pad.map(|p| with_keys(p, &keys));
             self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
         }
-        self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
+        self.update(devices, KEYBOARD, Some(Value::Keys(if direct { Vec::new() } else { keys })), now, &mut events);
         events
     }
 

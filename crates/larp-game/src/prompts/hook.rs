@@ -10,7 +10,7 @@
 
 use std::cell::OnceCell;
 use std::ffi::{CString, c_char, c_void};
-use std::mem::offset_of;
+use std::mem::{offset_of, size_of};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -76,11 +76,40 @@ impl TryFrom<u32> for Request {
 
 type BuildAddress = unsafe extern "system" fn(*mut c_void, *mut UiString, *const Location);
 type AssignString = unsafe extern "system" fn(*mut UiString, *const c_char);
+type ResolveInput = unsafe extern "system" fn(*mut c_void, *const c_char, usize, *mut InputIcons, i32, u8) -> i32;
+type GroupHash = unsafe extern "system" fn(*const c_char, usize) -> u32;
+type FindGroup = unsafe extern "system" fn(*mut c_void, u32) -> *const InputGroup;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct InputIcons {
+    ids: [u32; 6],
+    count: u32,
+    kind: u32,
+    prompt: u64,
+    mapping: u32,
+    flags: [u8; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct InputGroup { reserved: u32, hashes: [u32; 6], count: u32 }
+
+const _: () = assert!(size_of::<InputIcons>() == 0x30 && offset_of!(InputIcons, count) == 0x18 && offset_of!(InputIcons, flags) == 0x2c);
+const _: () = assert!(size_of::<InputGroup>() == 0x20 && offset_of!(InputGroup, count) == 0x1c);
+
+struct ActionTitle {
+    resolve_input: ResolveInput,
+    group_hash: GroupHash,
+    find_group: FindGroup,
+    manager: usize,
+}
 
 /// The title's own functions, set once before the pointer is replaced.
 struct Title {
     build_address: BuildAddress,
     assign_string: AssignString,
+    actions: Option<ActionTitle>,
 }
 
 static TITLE: OnceLock<Title> = OnceLock::new();
@@ -92,6 +121,9 @@ static STYLE: OnceLock<Style> = OnceLock::new();
 /// Whether a movie has been answered with a copy yet, so that the first
 /// answer is logged.
 static SERVED: AtomicBool = AtomicBool::new(false);
+static INPUT_SERVED: AtomicBool = AtomicBool::new(false);
+static PHOTO_ICON_SERVED: AtomicBool = AtomicBool::new(false);
+static PHONE_ICON_SERVED: AtomicBool = AtomicBool::new(false);
 
 /// Warnings logged once each, however often their cause comes back.
 #[derive(Clone, Copy, Debug)]
@@ -155,6 +187,8 @@ pub enum Refused {
     NotATitlePointer,
     #[error("the hook is already placed")]
     AlreadyPlaced,
+    #[error("the input prompt resolver does not match this build")]
+    WrongInputResolver,
     #[error(transparent)]
     Slot(#[from] SlotError),
 }
@@ -183,6 +217,22 @@ pub unsafe fn install(
     if image.code_address(builder_offset).is_err() {
         return Err(Refused::NotATitlePointer);
     }
+    let actions = if super::actions::configured() {
+        // SAFETY: this is a checked pointer slot of the identified image before title threads start.
+        let resolver = unsafe { image.read_pointer(offsets.input_resolver.0) }?;
+        let expected = image.code_address(offsets.input_resolver_target.0)?;
+        if resolver != expected { return Err(Refused::WrongInputResolver); }
+        let group_hash = image.code_address(offsets.group_hash.0)?;
+        let find_group = image.code_address(offsets.group_lookup.0)?;
+        // SAFETY: signatures and the group layout were checked against this build's input resolver and its callers.
+        Some(unsafe { ActionTitle {
+            resolve_input: std::mem::transmute::<usize, ResolveInput>(resolver),
+            group_hash: std::mem::transmute::<usize, GroupHash>(group_hash),
+            find_group: std::mem::transmute::<usize, FindGroup>(find_group),
+            manager: image.base() + offsets.input_manager as usize,
+        } })
+    } else { None };
+    let action_hook = actions.is_some();
     // SAFETY: both addresses are code of the build the offsets belong to,
     // checked to lie in its code sections, and the types are those
     // functions' arguments.
@@ -190,6 +240,7 @@ pub unsafe fn install(
         Title {
             build_address: std::mem::transmute::<usize, BuildAddress>(build_address),
             assign_string: std::mem::transmute::<usize, AssignString>(assign_string),
+            actions,
         }
     };
     TITLE.set(title).map_err(|_| Refused::AlreadyPlaced)?;
@@ -197,7 +248,76 @@ pub unsafe fn install(
     let hook: BuildAddress = movie_address;
     // SAFETY: no title thread runs, per the caller.
     unsafe { image.write_pointer(slot, hook as usize) }?;
+    if action_hook {
+        let hook: ResolveInput = resolve_input;
+        // SAFETY: the same startup-only vtable update as the movie hook.
+        if let Err(error) = unsafe { image.write_pointer(offsets.input_resolver.0, hook as usize) } {
+            // SAFETY: no title thread has started, so the first slot can be restored before returning the failure.
+            unsafe { image.write_pointer(slot, build_address) }?;
+            return Err(error.into());
+        }
+        tracing::info!("prompts: action-specific keyboard icon resolver installed; original controller icons retained");
+    }
     Ok(())
+}
+
+fn group_members(title: &ActionTitle, token: &[u8]) -> Option<Vec<u32>> {
+    let token = CString::new(token).ok()?;
+    // SAFETY: the hash helper receives a bounded token with the NUL its ACTION path expects.
+    let hash = unsafe { (title.group_hash)(token.as_ptr(), token.as_bytes().len()) };
+    if token.as_bytes().starts_with(b"INPUT") { return Some(vec![hash]); }
+    // SAFETY: this build's native getter locks the input manager while finding the group.
+    let group = unsafe { (title.find_group)(title.manager as *mut c_void, hash).as_ref() }?;
+    // SAFETY: native consumers copy this fixed-size group immediately after the same getter returns.
+    let group = unsafe { std::ptr::read_unaligned(group) };
+    let count = usize::try_from(group.count).ok()?;
+    (count > 0 && count <= 6).then(|| group.hashes[..count].to_vec())
+}
+
+unsafe fn write_input_icons(out: *mut InputIcons, ids: &[u32]) {
+    for (index, &id) in ids.iter().enumerate() {
+        // SAFETY: the caller supplies the native six-icon output record and a list bounded to that capacity.
+        unsafe { std::ptr::addr_of_mut!((*out).ids).cast::<u32>().add(index).write(id) };
+    }
+    // SAFETY: only the count is changed; native hold/mash/style/device metadata stays untouched.
+    unsafe { std::ptr::addr_of_mut!((*out).count).write(ids.len() as u32) };
+}
+
+extern "system" fn resolve_input(this: *mut c_void, token: *const c_char, length: usize, out: *mut InputIcons, style: i32, mode: u8) -> i32 {
+    let Some(title) = TITLE.get().and_then(|title| title.actions.as_ref()) else { return 0 };
+    // SAFETY: forward the UI service's original arguments before replacing any display-only icon IDs.
+    let original = unsafe { (title.resolve_input)(this, token, length, out, style, mode) };
+    let resolved = if !token.is_null() && !out.is_null() && length <= TEXT_BUFFER_BYTES {
+        // SAFETY: the UI caller owns this token for the duration of the resolver call and supplies its byte length.
+        let token = unsafe { std::slice::from_raw_parts(token.cast::<u8>(), length) };
+        super::actions::input_icons(token, |token| group_members(title, token))
+    } else { None };
+    let ids = if let Some(ids) = resolved { ids } else if original > 0 && !out.is_null() {
+        // SAFETY: the original resolver has initialised this output when it returned an icon.
+        let native = unsafe { std::ptr::read_unaligned(out) };
+        if let Ok(count) = usize::try_from(native.count) && count <= native.ids.len() {
+            let original_ids = &native.ids[..count];
+            if let Some(ids) = super::actions::phone_original_icons(original_ids) {
+                if !PHONE_ICON_SERVED.swap(true, Ordering::Relaxed) {
+                    tracing::info!(original_icons = ?original_ids, icons = ?ids, "prompts: phone shoulder icons replaced with keyboard icons");
+                }
+                ids
+            } else if let Some(ids) = super::actions::vehicle_audio_original_icons(original_ids) {
+                ids
+            } else if let Some(ids) = super::actions::photo_original_icons(original_ids) {
+                if !PHOTO_ICON_SERVED.swap(true, Ordering::Relaxed) {
+                    tracing::info!(original_icons = ?original_ids, icons = ?ids, "prompts: photo controller icons replaced with keyboard icons");
+                }
+                ids
+            } else { return original }
+        } else { return original }
+    } else { return original };
+    // SAFETY: the selector emits at most six icons, and the original resolver has initialised this output.
+    unsafe { write_input_icons(out, &ids) };
+    if !INPUT_SERVED.swap(true, Ordering::Relaxed) {
+        tracing::info!(icons = ?ids, "prompts: native UI selected action-specific keyboard keycaps");
+    }
+    ids.len() as i32
 }
 
 /// A movie in memory, as the title's address text names it:
@@ -417,6 +537,9 @@ fn serve(title: &Title, out: *mut UiString, name: UiString, memory: &InMemory) {
     // SAFETY: the title's own string assignment on the answer string, the
     // way the title's function has just assigned it; the text is copied.
     unsafe { (title.assign_string)(out, text.as_ptr()) };
+    if super::actions::configured() {
+        super::actions::mark_ready();
+    }
     if !SERVED.swap(true, Ordering::Relaxed) {
         match STYLE.get().copied().unwrap_or(Style::KeyCaps) {
             Style::KeyCaps => {
@@ -475,6 +598,22 @@ mod tests {
         InMemory, LARGEST_MOVIE_BYTES, Location, Request, TEXT_BUFFER_BYTES, TITLE, Title,
         UiString, UiText, address_text, movie_address,
     };
+
+    #[test]
+    fn keyboard_icons_preserve_hold_style_and_controller_metadata() {
+        let mut icons = super::InputIcons {
+            ids: [33; 6], count: 6, kind: 5, prompt: 0x1234, mapping: 17, flags: [1, 2, 3, 4],
+        };
+        let before = icons;
+        // SAFETY: this is a full native-layout record and a list within its six-icon capacity.
+        unsafe { super::write_input_icons(&mut icons, &[1094, 5120]) };
+        assert_eq!(&icons.ids[..2], &[1094, 5120]);
+        assert_eq!(icons.count, 2);
+        assert_eq!(icons.kind, before.kind);
+        assert_eq!(icons.prompt, before.prompt);
+        assert_eq!(icons.mapping, before.mapping);
+        assert_eq!(icons.flags, before.flags);
+    }
 
     /// A UI runtime string block: twelve bytes of header, then the text and
     /// its NUL, in words so that it is aligned like the title's.
@@ -634,6 +773,7 @@ mod tests {
                 .set(Title {
                     build_address,
                     assign_string,
+                    actions: None,
                 })
                 .is_ok()
         );

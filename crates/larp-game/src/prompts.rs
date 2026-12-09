@@ -1,14 +1,4 @@
-//! Keyboard key caps or PlayStation symbols in place of the title's Xbox
-//! button pictures.
-//!
-//! The title draws a control's prompt as an icon of one UI movie, picked by
-//! an icon number, and has icons for gamepad controls only. [`key_caps`]
-//! redraws that movie: each icon becomes the key that the keyboard's stand-in
-//! gamepad binds to the icon's control. [`playstation`] redraws the letters
-//! of the buttons as a PlayStation pad's symbols. [`hook`] hands the redrawn
-//! movie to the title. The movie is recognised by its structure, and nothing
-//! of it is kept here. Prompts do not follow rebinding or a device change,
-//! and the title's animated prompts keep their own pictures.
+//! Controller symbols and action-specific keyboard key caps, drawn using the host's fonts.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -26,11 +16,14 @@ mod font;
 #[cfg(windows)]
 pub mod hook;
 mod playstation;
+mod actions;
+
+pub use actions::{phone_button_actions, photo_button_actions, update_action_keys, use_action_keys, vehicle_audio_actions};
 
 /// What the icon movie's button pictures become.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Style {
-    /// Key caps of the keys the keyboard's stand-in gamepad binds.
+    /// Key caps selected by game action, with original controller pictures retained.
     KeyCaps,
     /// A PlayStation pad's symbols, in the title's own button frames.
     PlayStation,
@@ -48,7 +41,12 @@ impl Style {
         glyph: &dyn Fn(char) -> Option<Glyph>,
     ) -> Result<Vec<u8>, Refusal> {
         match self {
+            Self::KeyCaps if actions::configured() => actions::key_caps(movie, glyph),
             Self::KeyCaps => key_caps(movie, glyph),
+            Self::PlayStation if actions::configured() => {
+                let movie = playstation::playstation(movie, glyph)?;
+                actions::key_caps(&movie, glyph)
+            }
             Self::PlayStation => playstation::playstation(movie, glyph),
         }
     }
@@ -70,6 +68,11 @@ pub struct HookOffsets {
     pub movie_address_builder: PointerOffset,
     /// The function that assigns C text to a UI runtime string.
     pub string_assign: CodeOffset,
+    pub input_resolver: PointerOffset,
+    pub input_resolver_target: CodeOffset,
+    pub group_hash: CodeOffset,
+    pub group_lookup: CodeOffset,
+    pub input_manager: u32,
 }
 
 /// The icon numbers and the gamepad controls each one pictures: the
@@ -224,6 +227,66 @@ fn key_label(virtual_key: u8) -> Option<&'static str> {
     })
 }
 
+pub fn parameter_label(parameter: u32) -> Option<String> {
+    let text = match parameter {
+        0x1000 => "LMB",
+        0x1001 => "RMB",
+        0x1002 => "MMB",
+        0x1003 => "M4",
+        0x1004 => "M5",
+        0x1008 => "Wheel Up",
+        0x1009 => "Wheel Down",
+        0x100a => "Mouse X",
+        0x100b => "Mouse Y",
+        0x00..=0xff => {
+            let vk = u8::try_from(parameter).ok()?;
+            let specific = match vk {
+                0xa0 => Some("L Shift"),
+                0xa1 => Some("R Shift"),
+                0xa2 => Some("L Ctrl"),
+                0xa3 => Some("R Ctrl"),
+                0xa4 => Some("L Alt"),
+                0xa5 => Some("R Alt"),
+                0x13 => Some("Pause"),
+                0x2c => Some("PrtSc"),
+                0x5b => Some("L Win"),
+                0x5c => Some("R Win"),
+                0x5d => Some("Menu"),
+                0x90 => Some("Num Lock"),
+                0x91 => Some("Scroll Lock"),
+                0xe2 => Some("<>"),
+                0xfd => Some("Num Enter"),
+                _ => None,
+            };
+            if let Some(label) = specific { return Some(label.to_owned()); }
+            if let Some(label) = key_label(vk) { return Some(label.to_owned()); }
+            return Some(match vk {
+                0x60..=0x69 => format!("Num{}", vk - 0x60),
+                0x6a => "Num*".to_owned(),
+                0x6b => "Num+".to_owned(),
+                0x6d => "Num-".to_owned(),
+                0x6e => "Num.".to_owned(),
+                0x6f => "Num/".to_owned(),
+                0x7c..=0x87 => format!("F{}", vk - 0x6f),
+                0xba => ";".to_owned(),
+                0xbb => "+".to_owned(),
+                0xbc => ",".to_owned(),
+                0xbd => "-".to_owned(),
+                0xbe => ".".to_owned(),
+                0xbf => "/".to_owned(),
+                0xc0 => "`".to_owned(),
+                0xdb => "[".to_owned(),
+                0xdc => "\\".to_owned(),
+                0xdd => "]".to_owned(),
+                0xde => "'".to_owned(),
+                _ => format!("0x{vk:02X}"),
+            });
+        }
+        _ => return None,
+    };
+    Some(text.to_owned())
+}
+
 /// The letter the player's keyboard prints where the US layout has each of A to Z, for
 /// the letters read by their place (`larp_core::pad::LETTER_POSITIONS`): on AZERTY the
 /// prompt for forward shows Z, the key pressed, not W. Unset: the US letters.
@@ -298,7 +361,9 @@ fn cap() -> Contour {
 /// The labels of `keys` placed in the cell, from `glyphs`: in one row, or
 /// in two rows of two keys for four. `None` when a character has no glyph.
 fn label(keys: &[&str], glyphs: &HashMap<char, Glyph>) -> Option<Vec<Contour>> {
-    let rows: Vec<String> = if keys.len() == 4 {
+    let rows: Vec<String> = if keys.len() == 1 && keys[0].contains('\n') {
+        keys[0].lines().map(str::to_owned).collect()
+    } else if keys.len() == 4 {
         keys.chunks(2).map(<[&str]>::concat).collect()
     } else {
         vec![keys.concat()]
@@ -694,6 +759,24 @@ mod tests {
         place, tag,
     };
     use super::{Glyph, ICONS, Refusal, controls, icon_number, input_labels, key_caps, key_label, label};
+
+    #[test]
+    fn action_source_labels_include_mouse_wheel_axes_and_number_pad_keys() {
+        use super::parameter_label;
+        assert_eq!(parameter_label(u32::from(b'F')).as_deref(), Some("F"));
+        assert_eq!(parameter_label(0x10).as_deref(), Some("Shift"));
+        assert_eq!(parameter_label(0xa1).as_deref(), Some("R Shift"));
+        assert_eq!(parameter_label(0xa2).as_deref(), Some("L Ctrl"));
+        assert_eq!(parameter_label(0x1000).as_deref(), Some("LMB"));
+        assert_eq!(parameter_label(0x1001).as_deref(), Some("RMB"));
+        assert_eq!(parameter_label(0x1008).as_deref(), Some("Wheel Up"));
+        assert_eq!(parameter_label(0x1009).as_deref(), Some("Wheel Down"));
+        assert_eq!(parameter_label(0x100a).as_deref(), Some("Mouse X"));
+        assert_eq!(parameter_label(0x100b).as_deref(), Some("Mouse Y"));
+        assert_eq!(parameter_label(0x65).as_deref(), Some("Num5"));
+        assert_eq!(parameter_label(0x87).as_deref(), Some("F24"));
+        assert_eq!(parameter_label(0x3004), None);
+    }
 
     #[test]
     fn look_prompts_match_the_stock_controls() {
