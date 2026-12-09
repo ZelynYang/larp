@@ -1948,6 +1948,96 @@ mod tests {
     }
 
     #[test]
+    fn contended_sample_then_release_clears_action_and_gamepad_readings() {
+        use super::super as input;
+
+        const CHILD: &str = "LARP_TEST_DIRECT_CONTENTION_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            use std::io::Write;
+            let path = std::env::temp_dir().join(format!("larp-direct-contention-{}.ini", std::process::id()));
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).unwrap();
+            write!(file, "enabled = 1\ninput_attack = Z\ninput_jump = Z\n").unwrap();
+            drop(file);
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("modules::gameinput::actions::tests::contended_sample_then_release_clears_action_and_gamepad_readings")
+                .arg("--exact").arg("--nocapture")
+                .env(CHILD, "1").env("LARP_CONTROLS", "direct").env("LARP_CONTROLS_INI", &path)
+                .output().unwrap();
+            std::fs::remove_file(path).unwrap();
+            assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+            return;
+        }
+
+        struct IdleSource;
+        impl input::Source for IdleSource {
+            fn pad(&mut self, _: usize) -> Option<PadState> { None }
+            fn keys(&mut self) -> Vec<KeyState> { Vec::new() }
+            fn rumbler(&self) -> input::Rumbler { Box::new(|_, _, _| {}) }
+        }
+
+        let mut scratch = FrameScratch::default();
+        let hub = input::Hub::new(Box::new(IdleSource));
+        let physical = PadState { buttons: input::A, right_trigger: 0.4, left_x: -0.5, ..PadState::default() };
+        let binding = Binding { name: "input_jump".into(), sources: parse_sources("Z").unwrap() };
+        let hash = name_hash("input_jump");
+        let mut hashes: Vec<u32> = (0..ACTION_COUNT as u32).collect();
+        hashes[49] = hash;
+        hashes[51] = name_hash("input_attack");
+        assert!(HASHES.set(hashes).is_ok());
+        assert!(mouse::controls_mode() == mouse::ControlsMode::Direct);
+        mouse::set_test_capture(true);
+        let key = KeyState { virtual_key: b'Z', ..KeyState::default() };
+        let poll = |keys| {
+            hub.state().poll(&hub.devices, [Some(physical), None, None, None], keys, false);
+        };
+        let output = || {
+            let mut raw = std::ptr::null();
+            assert_eq!(input::current_reading(&hub.object, input::GAMEPAD_KIND, &hub.devices[0], &mut raw), input::S_OK);
+            let reading = raw.cast::<input::Reading>();
+            let mut result = PadState::default();
+            assert!(input::gamepad_state(reading, &mut result));
+            input::reading_release(reading);
+            result
+        };
+
+        poll(vec![key]);
+        assert_eq!(sample(&HOST, &mut scratch.keys, &mut scratch.presses), Some(true));
+        scratch.current.insert(hash, evaluate(&binding, &scratch.keys, 0, 0.0, 0.0, 0));
+        transitions(&mut scratch.previous, &mut scratch.current, &mut scratch.writes);
+        assert_eq!(scratch.writes, [(hash, 1.0)]);
+        assert_eq!(output(), PadState { right_trigger: 1.0, ..physical });
+
+        let locked = HOST.lock().unwrap();
+        assert_eq!(sample(&HOST, &mut scratch.keys, &mut scratch.presses), None);
+        drop(locked);
+        poll(Vec::new());
+        assert_eq!(output(), physical);
+        assert_eq!(sample(&HOST, &mut scratch.keys, &mut scratch.presses), Some(true));
+        scratch.current.0.clear();
+        let value = evaluate(&binding, &scratch.keys, 0, 0.0, 0.0, 0);
+        if value != 0.0 { scratch.current.insert(hash, value); }
+        transitions(&mut scratch.previous, &mut scratch.current, &mut scratch.writes);
+        assert_eq!(scratch.writes, [(hash, 0.0)]);
+
+        poll(Vec::new());
+        assert_eq!(output(), physical);
+        assert_eq!(sample(&HOST, &mut scratch.keys, &mut scratch.presses), Some(true));
+        scratch.current.0.clear();
+        transitions(&mut scratch.previous, &mut scratch.current, &mut scratch.writes);
+        assert!(scratch.writes.is_empty());
+
+        let before = mouse::action_bindings();
+        let other_thread = std::thread::spawn(mouse::action_bindings).join().unwrap();
+        assert!(Arc::ptr_eq(&before, &other_thread));
+        mouse::set_action_values(&[(51, "Mouse1".to_owned())]).unwrap();
+        let after = std::thread::spawn(mouse::action_bindings).join().unwrap();
+        assert!(!Arc::ptr_eq(&before, &after));
+        assert!(Arc::ptr_eq(&after, &mouse::action_bindings()));
+        assert!(fire_binding(&before, HASHES.get().unwrap(), &[key], 0));
+        assert!(!fire_binding(&after, HASHES.get().unwrap(), &[key], 0));
+    }
+
+    #[test]
     fn frame_buffers_are_reused_across_key_and_action_changes() {
         let host = Mutex::new(HostInput::default());
         let mut scratch = FrameScratch::default();

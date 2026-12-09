@@ -1313,6 +1313,29 @@ fn additional_actions_accept_user_overrides_and_numeric_aliases() {
     }
 }
 
+#[test]
+fn action_snapshots_are_shared_across_threads_and_replaced_on_revision_change() {
+    let cache = Mutex::new(None);
+    let entries = HashMap::from([("action_51".to_owned(), "Z".to_owned())]);
+    let barrier = std::sync::Barrier::new(8);
+    let snapshots = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..8).map(|_| {
+            let (cache, entries, barrier) = (&cache, &entries, &barrier);
+            scope.spawn(move || { barrier.wait(); shared_action_bindings(cache, 1, entries) })
+        }).collect();
+        threads.into_iter().map(|thread| thread.join().unwrap()).collect::<Vec<_>>()
+    });
+    assert!(snapshots.iter().all(|snapshot| Arc::ptr_eq(&snapshots[0], snapshot)));
+    let updated = HashMap::from([("action_51".to_owned(), "Mouse1".to_owned())]);
+    let next = shared_action_bindings(&cache, 2, &updated);
+    assert!(!Arc::ptr_eq(&snapshots[0], &next));
+    assert!(Arc::ptr_eq(&next, &shared_action_bindings(&cache, 2, &updated)));
+    let attack = |bindings: &[super::actions::Binding]| bindings.iter()
+        .find(|binding| binding.name == "input_attack").unwrap().sources.clone();
+    assert_eq!(attack(&snapshots[0]), vec![(1.0, super::actions::Source::Key(b'Z'))]);
+    assert_eq!(attack(&next), vec![(1.0, super::actions::Source::Key(0x01))]);
+}
+
 pub(super) fn validate_actions() -> Result<(), String> {
     let guard = store().lock().unwrap_or_else(|e| e.into_inner());
     build_action_bindings(&guard.entries)?;
@@ -1333,6 +1356,20 @@ pub(super) fn scene_config() -> HashMap<String, String> {
     store().lock().unwrap_or_else(|e| e.into_inner()).entries.clone()
 }
 
+type ActionSnapshot = (u64, Arc<Vec<super::actions::Binding>>);
+static ACTION_SNAPSHOT: Mutex<Option<ActionSnapshot>> = Mutex::new(None);
+
+fn shared_action_bindings(cache: &Mutex<Option<ActionSnapshot>>, revision: u64, entries: &HashMap<String, String>) -> Arc<Vec<super::actions::Binding>> {
+    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((cached, bindings)) = &*cache && *cached == revision { return Arc::clone(bindings); }
+    let bindings = Arc::new(build_action_bindings(entries).unwrap_or_else(|error| {
+        tracing::error!(%error, "invalid direct action bindings");
+        Vec::new()
+    }));
+    *cache = Some((revision, Arc::clone(&bindings)));
+    bindings
+}
+
 pub(super) fn action_bindings() -> Arc<Vec<super::actions::Binding>> {
     if !STORE_INIT.load(Ordering::Acquire) { let _ = store(); }
     thread_local! {
@@ -1342,11 +1379,8 @@ pub(super) fn action_bindings() -> Arc<Vec<super::actions::Binding>> {
     CACHE.with(|cell| {
         if let Some((cached, bindings)) = &*cell.borrow() && *cached == rev { return Arc::clone(bindings); }
         let guard = store().lock().unwrap_or_else(|e| e.into_inner());
-        let bindings = Arc::new(build_action_bindings(&guard.entries).unwrap_or_else(|error| {
-            tracing::error!(%error, "invalid direct action bindings");
-            Vec::new()
-        }));
         let current = CONFIG_REV.load(Ordering::Acquire);
+        let bindings = shared_action_bindings(&ACTION_SNAPSHOT, current, &guard.entries);
         *cell.borrow_mut() = Some((current, Arc::clone(&bindings)));
         bindings
     })
@@ -2143,6 +2177,11 @@ fn bound_keys_of(cfg: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
 
 pub fn mouse_captured() -> bool {
     CAPTURED.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+pub(super) fn set_test_capture(captured: bool) {
+    CAPTURED.store(captured, Ordering::Relaxed);
 }
 
 pub(super) fn discard_motion() {
