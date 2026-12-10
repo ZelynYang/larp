@@ -23,7 +23,7 @@ use larp_formats::gfx;
 use larp_loader::{LoadedImage, SlotError};
 
 use super::{
-    Exported, HookOffsets, ICON_CLASS, LIVE_PLATFORM, LOOK_MARKERS, LOOK_PROBE, Refusal, Style,
+    Exported, HookOffsets, ICON_CLASS, LIVE_PLATFORM, LOOK_MARKERS, LOOK_PROBE, TRIGGER_LOOK_PROBE, Refusal, Style,
     font::Fonts, icon_class, icon_number, with_alternates,
 };
 
@@ -388,7 +388,9 @@ extern "system" fn resolve_input(this: *mut c_void, token: *const c_char, length
         let native = unsafe { std::ptr::read_unaligned(out) };
         if let Ok(count) = usize::try_from(native.count) && count <= native.ids.len() {
             let original_ids = &native.ids[..count];
-            if let Some(ids) = super::actions::phone_original_icons(original_ids) {
+            if let Some(ids) = super::actions::minigame_trigger_original_icons(original_ids) {
+                ids
+            } else if let Some(ids) = super::actions::phone_original_icons(original_ids) {
                 if !PHONE_ICON_SERVED.swap(true, Ordering::Relaxed) {
                     tracing::info!(original_icons = ?original_ids, icons = ?ids, "prompts: phone shoulder icons replaced with keyboard icons");
                 }
@@ -831,7 +833,17 @@ fn live_names() -> &'static [Box<[u8]>] {
 /// becomes that icon's live class, which shows every look, when every icon
 /// movie served exports it; the live icons' probe becomes the marker of the
 /// look picked now.
+fn trigger_look_index(style: Option<Style>, minigame: bool) -> usize {
+    match style {
+        Some(Style::KeyCaps) if !minigame => 0,
+        _ => look_index(style),
+    }
+}
+
 fn redirected(name: &[u8]) -> Option<&'static [u8]> {
+    if name == TRIGGER_LOOK_PROBE {
+        return Some(LOOK_MARKERS[trigger_look_index(pick(), super::actions::minigame_trigger_active())]);
+    }
     if name == LOOK_PROBE {
         return Some(LOOK_MARKERS[look_index(pick())]);
     }
@@ -1073,6 +1085,14 @@ mod tests {
             Some(Style::PlayStation) => 2,
         };
         WANTED.store(code, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn minigame_trigger_look_preserves_controller_and_other_scenes() {
+        assert_eq!(super::trigger_look_index(Some(Style::KeyCaps), true), 1);
+        assert_eq!(super::trigger_look_index(Some(Style::KeyCaps), false), 0);
+        assert_eq!(super::trigger_look_index(None, true), 0);
+        assert_eq!(super::trigger_look_index(Some(Style::PlayStation), true), 2);
     }
 
     #[test]

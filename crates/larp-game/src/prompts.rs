@@ -19,7 +19,7 @@ pub mod hook;
 mod playstation;
 mod actions;
 
-pub use actions::{phone_button_actions, photo_button_actions, update_action_keys, use_action_keys, vehicle_audio_actions};
+pub use actions::{minigame_trigger_prompt, phone_button_actions, photo_button_actions, update_action_keys, use_action_keys, vehicle_audio_actions};
 
 /// What the icon movie's button pictures become.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -641,12 +641,14 @@ pub(crate) const LIVE_PLATFORM: &[u8] = b"platform_live";
 /// The class a live icon looks up each frame; the lookup hook answers it
 /// with the marker of the look picked now ([`LOOK_MARKERS`]).
 pub(crate) const LOOK_PROBE: &[u8] = b"larp_look.Current";
+pub(crate) const TRIGGER_LOOK_PROBE: &[u8] = b"larp_look.MinigameTrigger";
 
 /// One empty class per look of [`LOOKS`], for the probe to answer with.
 pub(crate) const LOOK_MARKERS: [&[u8]; 3] = [b"larp_look.L0", b"larp_look.L1", b"larp_look.L2"];
 
 /// The base of the live icon classes.
 const LIVE_BASE: &[u8] = b"larp_live.LiveIcon";
+const TRIGGER_LIVE_BASE: &[u8] = b"larp_live.LiveTrigger";
 
 /// The class name of icon `number` under `platform`.
 pub(crate) fn icon_class(platform: &[u8], number: u32) -> Vec<u8> {
@@ -689,7 +691,6 @@ fn live_classes(
         };
         abc.class(marker, &object, constructor, &[], Vec::new())?;
     }
-    let base = abc.class_name(LIVE_BASE)?;
     let slots = [abc.qname(b"", b"larpLook0"), abc.qname(b"", b"larpLook1"), abc.qname(b"", b"larpLook2")];
     let frame = abc.qname(b"", b"larpFrame");
     let add_child = abc.qname(b"", b"addChild");
@@ -699,93 +700,99 @@ fn live_classes(
     let domain = abc.qname(b"flash.system", b"ApplicationDomain");
     let current_domain = abc.qname(b"", b"currentDomain");
     let get_definition = abc.qname(b"", b"getDefinition");
-    let probe = abc.string(LOOK_PROBE);
     let visible = abc.qname(b"", b"visible");
 
-    // constructor(xbox, keys, playstation): an instance of each, added as
-    // children; the frame handler run now and on every frame (a weak
-    // listener, so the icon is not kept alive by it).
-    let mut code = Code::new()
-        .getlocal(0)
-        .pushscope()
-        .getlocal(0)
-        .constructsuper(0)
-        // Asset-linkage instances start with the original timeline's
-        // pictures. Keep those pictures as a fallback for consumers that
-        // do not execute AS3, but replace them before adding live children.
-        .getlocal(0)
-        .callpropvoid(remove_children, 0);
-    for (index, &slot) in slots.iter().enumerate() {
-        code = code.getlocal(0).getlocal(index as u8 + 1).construct(0).setproperty(slot);
-    }
-    for &slot in &slots {
-        code = code.getlocal(0).getlocal(0).getproperty(slot).callpropvoid(add_child, 1);
-    }
-    code = code
-        .getlocal(0)
-        .pushstring(enter_frame)
-        .getlocal(0)
-        .getproperty(frame)
-        .pushfalse()
-        .pushbyte(0)
-        .pushtrue()
-        .callpropvoid(add_listener, 5)
-        .getlocal(0)
-        .pushnull()
-        .callpropvoid(frame, 1)
-        .returnvoid();
-    let constructor = Body {
-        parameters: 3,
-        max_stack: 8,
-        locals: 4,
-        code,
-    };
-    // larpFrame(event): the look picked now is the marker the probe gives;
-    // each look's instance is visible when it is that look's, the Xbox one
-    // also when the probe gives neither other marker.
-    let mut code = Code::new()
-        .getlocal(0)
-        .pushscope()
-        .getlex(domain)
-        .getproperty(current_domain)
-        .pushstring(probe)
-        .callproperty(get_definition, 1)
-        .setlocal(2);
-    for look in 1..3 {
+    let mut bases = [0; 2];
+    for (index, (base_name, probe_name)) in [(LIVE_BASE, LOOK_PROBE), (TRIGGER_LIVE_BASE, TRIGGER_LOOK_PROBE)].into_iter().enumerate() {
+        let base = abc.class_name(base_name)?;
+        let probe = abc.string(probe_name);
+        // constructor(xbox, keys, playstation): an instance of each, added as
+        // children; the frame handler run now and on every frame (a weak
+        // listener, so the icon is not kept alive by it).
+        let mut code = Code::new()
+            .getlocal(0)
+            .pushscope()
+            .getlocal(0)
+            .constructsuper(0)
+            // Asset-linkage instances start with the original timeline's
+            // pictures. Keep those pictures as a fallback for consumers that
+            // do not execute AS3, but replace them before adding live children.
+            .getlocal(0)
+            .callpropvoid(remove_children, 0);
+        for (index, &slot) in slots.iter().enumerate() {
+            code = code.getlocal(0).getlocal(index as u8 + 1).construct(0).setproperty(slot);
+        }
+        for &slot in &slots {
+            code = code.getlocal(0).getlocal(0).getproperty(slot).callpropvoid(add_child, 1);
+        }
         code = code
             .getlocal(0)
-            .getproperty(slots[look])
+            .pushstring(enter_frame)
+            .getlocal(0)
+            .getproperty(frame)
+            .pushfalse()
+            .pushbyte(0)
+            .pushtrue()
+            .callpropvoid(add_listener, 5)
+            .getlocal(0)
+            .pushnull()
+            .callpropvoid(frame, 1)
+            .returnvoid();
+        let constructor = Body {
+            parameters: 3,
+            max_stack: 8,
+            locals: 4,
+            code,
+        };
+        // larpFrame(event): the look picked now is the marker the probe gives;
+        // each look's instance is visible when it is that look's, the Xbox one
+        // also when the probe gives neither other marker.
+        let mut code = Code::new()
+            .getlocal(0)
+            .pushscope()
+            .getlex(domain)
+            .getproperty(current_domain)
+            .pushstring(probe)
+            .callproperty(get_definition, 1)
+            .setlocal(2);
+        for look in 1..3 {
+            code = code
+                .getlocal(0)
+                .getproperty(slots[look])
+                .getlocal(2)
+                .getlex(markers[look])
+                .strictequals()
+                .setproperty(visible);
+        }
+        code = code
+            .getlocal(0)
+            .getproperty(slots[0])
             .getlocal(2)
-            .getlex(markers[look])
+            .getlex(markers[1])
             .strictequals()
-            .setproperty(visible);
+            .not()
+            .getlocal(2)
+            .getlex(markers[2])
+            .strictequals()
+            .not()
+            .bitand()
+            .convert_b()
+            .setproperty(visible)
+            .returnvoid();
+        let on_frame = Body {
+            parameters: 1,
+            max_stack: 6,
+            locals: 3,
+            code,
+        };
+        abc.class(base, &sprite, constructor, &slots, vec![(frame, on_frame)])?;
+        bases[index] = base;
     }
-    code = code
-        .getlocal(0)
-        .getproperty(slots[0])
-        .getlocal(2)
-        .getlex(markers[1])
-        .strictequals()
-        .not()
-        .getlocal(2)
-        .getlex(markers[2])
-        .strictequals()
-        .not()
-        .bitand()
-        .convert_b()
-        .setproperty(visible)
-        .returnvoid();
-    let on_frame = Body {
-        parameters: 1,
-        max_stack: 6,
-        locals: 3,
-        code,
-    };
-    abc.class(base, &sprite, constructor, &slots, vec![(frame, on_frame)])?;
 
-    let mut live_ancestry = sprite;
-    live_ancestry.push(base);
+    let mouse = icon_class(b"platform_xbsx", actions::FIRST_ICON + actions::MOUSE_LEFT);
     for (number, classes) in numbers {
+        let mut live_ancestry = sprite.clone();
+        live_ancestry.push(bases[usize::from(*number == 37 && classes[1] == mouse)]);
         let live_name = icon_class(LIVE_PLATFORM, *number);
         for full in std::iter::once(live_name.as_slice()).chain(
             aliases
@@ -865,6 +872,9 @@ pub(crate) fn with_alternates(
     // A live class for each icon some look has; a look without it shows the
     // first look that has it.
     let any = exported.iter().fold(0, |all, look| all | look.numbers);
+    let mouse = icon_class(b"platform_xbsx", actions::FIRST_ICON + actions::MOUSE_LEFT);
+    let mouse_available = movie.classes().ok_or(Refusal::Unreadable)?.iter().any(|(_, name)| *name == mouse)
+        && exported.iter().any(|look| look.style == Some(Style::KeyCaps) && look.numbers & (1 << 37) != 0);
     let live: Vec<(u32, [Vec<u8>; 3])> = (0..u64::BITS)
         .filter(|number| any & (1 << number) != 0)
         .map(|number| {
@@ -878,7 +888,9 @@ pub(crate) fn with_alternates(
                     .any(|look| look.style == style && look.numbers & (1 << number) != 0);
                 icon_class(alternate_platform(if has { style } else { first }), number)
             };
-            (number, LOOKS.map(class))
+            let mut classes = LOOKS.map(class);
+            if number == 37 && mouse_available { classes[1] = mouse.clone(); }
+            (number, classes)
         })
         .collect();
     let aliases: Vec<(u32, Vec<u8>)> = if link_originals {

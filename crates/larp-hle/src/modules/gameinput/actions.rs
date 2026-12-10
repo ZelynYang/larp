@@ -1114,6 +1114,7 @@ pub(super) fn puzzle_mode() -> mouse::PuzzleMode {
 pub(super) fn puzzle_epoch() -> u64 { PUZZLE_EPOCH.load(Ordering::Acquire) }
 
 fn set_puzzle_mode(mode: mouse::PuzzleMode, context: u32) {
+    if mode == mouse::PuzzleMode::None { larp_game::prompts::minigame_trigger_prompt(false); }
     let previous_context = PUZZLE_CONTEXT.swap(context, Ordering::AcqRel);
     if PUZZLE_MODE.swap(mode as u8, Ordering::AcqRel) != mode as u8 || previous_context != context {
         PUZZLE_EPOCH.fetch_add(1, Ordering::Release);
@@ -1442,6 +1443,23 @@ fn fire_binding(bindings: &[Binding], hashes: &[u32], keys: &[KeyState], buttons
         .is_some_and(|binding| evaluate(binding, keys, buttons, 0.0, 0.0, 0) > 0.0)
 }
 
+fn minigame_mouse_trigger(bindings: &[Binding], hashes: &[u32], puzzle: mouse::PuzzleMode) -> bool {
+    puzzle != mouse::PuzzleMode::None && target_binding(bindings, hashes, 51)
+        .is_some_and(|binding| binding.sources.iter().any(|&(sign, source)| sign > 0.0 && source == Source::Key(1)))
+}
+
+#[cfg(test)]
+#[test]
+fn minigame_mouse_prompt_follows_the_actual_trigger_binding() {
+    let hashes: Vec<_> = (0..ACTION_COUNT as u32).collect();
+    let binding = |sources| vec![Binding { name: "action_51".to_owned(), sources: parse_sources(sources).unwrap() }];
+    assert!(minigame_mouse_trigger(&binding("Mouse1"), &hashes, mouse::PuzzleMode::Left));
+    assert!(minigame_mouse_trigger(&binding("Z, Mouse1"), &hashes, mouse::PuzzleMode::Both));
+    assert!(!minigame_mouse_trigger(&binding("Z"), &hashes, mouse::PuzzleMode::Left));
+    assert!(!minigame_mouse_trigger(&binding("-Mouse1"), &hashes, mouse::PuzzleMode::Left));
+    assert!(!minigame_mouse_trigger(&binding("Mouse1"), &hashes, mouse::PuzzleMode::None));
+}
+
 fn binding_value(bindings: &[Binding], hashes: &[u32], index: usize, keys: &[KeyState], buttons: u32) -> f32 {
     target_binding(bindings, hashes, index).map_or(0.0, |binding| evaluate(binding, keys, buttons, 0.0, 0.0, 0))
 }
@@ -1649,6 +1667,7 @@ fn update_with_scratch(scratch: &mut FrameScratch) {
     set_puzzle_mode(puzzle, if puzzle == mouse::PuzzleMode::None { 0 } else { candidate_context });
     CURRENT_SCENE.store(scene as u8, Ordering::Release);
     let (bindings, _) = effective_bindings(scene, Arc::clone(&base_bindings), hashes);
+    larp_game::prompts::minigame_trigger_prompt(minigame_mouse_trigger(&bindings, hashes, puzzle));
     let publication = match PROMPT_PUBLICATION.try_lock() {
         Ok(publication) => Some(publication),
         Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),

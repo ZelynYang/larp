@@ -6,7 +6,8 @@ use larp_formats::gfx;
 
 use super::{BLACK, Glyph, Refusal, WHITE, cap, icon_number, label, parameter_label, read_icons};
 
-const FIRST_ICON: u32 = 1024;
+pub(super) const FIRST_ICON: u32 = 1024;
+pub(super) const MOUSE_LEFT: u32 = 0x1000;
 const UNBOUND_ICON: u32 = 8192;
 const MOVE_CLUSTER: u32 = 0x2000;
 const LOOK_CLUSTER: u32 = 0x2001;
@@ -31,6 +32,7 @@ impl Bindings {
 static BINDINGS: OnceLock<Bindings> = OnceLock::new();
 static DRAWN: OnceLock<HashSet<u32>> = OnceLock::new();
 static READY: AtomicBool = AtomicBool::new(false);
+static MINIGAME_TRIGGER: AtomicBool = AtomicBool::new(false);
 static PHONE_BUTTONS: RwLock<Option<[u32; 4]>> = RwLock::new(None);
 static PHOTO_BUTTONS: RwLock<Option<[u32; 8]>> = RwLock::new(None);
 static VEHICLE_AUDIO_ACTIONS: RwLock<Option<[u32; 6]>> = RwLock::new(None);
@@ -55,6 +57,16 @@ pub fn photo_button_actions(actions: Option<[u32; 8]>) {
 
 pub fn vehicle_audio_actions(actions: Option<[u32; 6]>) {
     *VEHICLE_AUDIO_ACTIONS.write().unwrap_or_else(|e| e.into_inner()) = actions;
+}
+
+pub fn minigame_trigger_prompt(active: bool) {
+    MINIGAME_TRIGGER.store(active, Ordering::Release);
+}
+
+pub(super) fn minigame_trigger_active() -> bool {
+    MINIGAME_TRIGGER.load(Ordering::Acquire)
+        && READY.load(Ordering::Acquire)
+        && BINDINGS.get().is_some_and(|bindings| (bindings.active)())
 }
 
 pub(super) fn configured() -> bool { BINDINGS.get().is_some() }
@@ -200,6 +212,9 @@ pub(super) fn input_icons(token: &[u8], mut group: impl FnMut(&[u8]) -> Option<V
     let bindings = BINDINGS.get()?;
     if !READY.load(Ordering::Acquire) || !(bindings.active)() { return None; }
     let sources = bindings.snapshot();
+    if token == b"INPUT_37" && minigame_trigger_active() && DRAWN.get()?.contains(&MOUSE_LEFT) {
+        return Some(vec![FIRST_ICON + MOUSE_LEFT]);
+    }
     let phone = *PHONE_BUTTONS.read().unwrap_or_else(|e| e.into_inner());
     if let Some(icons) = phone_literal(token, phone, &sources, DRAWN.get()?) { return Some(icons); }
     let photo = *PHOTO_BUTTONS.read().unwrap_or_else(|e| e.into_inner());
@@ -236,6 +251,15 @@ fn vehicle_audio_keys(actions: [u32; 6], bindings: &HashMap<u32, Vec<u32>>, draw
     }
     if icons.is_empty() { icons.push(UNBOUND_ICON); }
     Some(icons)
+}
+
+pub(super) fn minigame_trigger_original_icons(original: &[u32]) -> Option<Vec<u32>> {
+    minigame_trigger_original_selection(original, minigame_trigger_active(), DRAWN.get()?)
+}
+
+fn minigame_trigger_original_selection(original: &[u32], active: bool, drawn: &HashSet<u32>) -> Option<Vec<u32>> {
+    if !active || !drawn.contains(&MOUSE_LEFT) || !original.contains(&37) { return None; }
+    Some(original.iter().map(|&icon| if icon == 37 { FIRST_ICON + MOUSE_LEFT } else { icon }).collect())
 }
 
 pub(super) fn vehicle_audio_original_icons(original: &[u32]) -> Option<Vec<u32>> {
@@ -386,6 +410,15 @@ mod tests {
     }
 
     #[test]
+    fn minigame_trigger_replaces_only_the_right_trigger_icon() {
+        let drawn = HashSet::from([MOUSE_LEFT]);
+        assert_eq!(minigame_trigger_original_selection(&[16, 37, 30], true, &drawn), Some(vec![16, FIRST_ICON + MOUSE_LEFT, 30]));
+        assert_eq!(minigame_trigger_original_selection(&[16, 37], false, &drawn), None);
+        assert_eq!(minigame_trigger_original_selection(&[16, 37], true, &HashSet::new()), None);
+        assert_eq!(minigame_trigger_original_selection(&[16], true, &drawn), None);
+    }
+
+    #[test]
     fn photo_literals_use_single_cluster_icons_and_configured_zoom_keys() {
         let ids = [1, 2, 3, 4, 5, 6, 7, 8];
         let bindings = HashMap::from([
@@ -489,6 +522,9 @@ mod tests {
         let movie = gfx::Movie::parse(&combined).unwrap();
         for parameter in [u32::from(b'F'), 0x1000, MOVE_CLUSTER, LOOK_CLUSTER, UP_DOWN_ICON] {
             assert!(movie.classes().unwrap().iter().any(|(_, name)| icon_number(name) == Some(FIRST_ICON + parameter)));
+        }
+        for name in [super::super::TRIGGER_LOOK_PROBE, b"platform_xbsx.input_icons.Main_Button_5120"] {
+            assert!(combined.windows(name.len()).any(|window| window == name));
         }
     }
 
