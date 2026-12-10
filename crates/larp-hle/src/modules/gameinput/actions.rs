@@ -1,7 +1,7 @@
 //! Direct title-action bindings, separate from the controller mapping.
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use super::{A, B, KeyState, PadState, RIGHT_SHOULDER, X, Y, mouse};
 
@@ -1097,6 +1097,70 @@ const CONTEXT_USER: usize = 0x0ab7_a315;
 enum Scene { #[default] Normal, Photo, Document, Phone, VehicleAudio, PhotoDialog, FrontendDialog }
 
 static CURRENT_SCENE: AtomicU8 = AtomicU8::new(Scene::Normal as u8);
+static PUZZLE_MODE: AtomicU8 = AtomicU8::new(0);
+static PUZZLE_CONTEXT: AtomicU32 = AtomicU32::new(0);
+static PUZZLE_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn puzzle_mode() -> mouse::PuzzleMode {
+    match PUZZLE_MODE.load(Ordering::Acquire) {
+        1 => mouse::PuzzleMode::Left,
+        2 => mouse::PuzzleMode::Right,
+        3 => mouse::PuzzleMode::Both,
+        4 => mouse::PuzzleMode::RightMotion,
+        _ => mouse::PuzzleMode::None,
+    }
+}
+
+pub(super) fn puzzle_epoch() -> u64 { PUZZLE_EPOCH.load(Ordering::Acquire) }
+
+fn set_puzzle_mode(mode: mouse::PuzzleMode, context: u32) {
+    let previous_context = PUZZLE_CONTEXT.swap(context, Ordering::AcqRel);
+    if PUZZLE_MODE.swap(mode as u8, Ordering::AcqRel) != mode as u8 || previous_context != context {
+        PUZZLE_EPOCH.fetch_add(1, Ordering::Release);
+        mouse::reset_puzzle_motion();
+        crate::mousehook::clear_motion();
+    }
+}
+
+fn puzzle_from_contexts(contexts: &[u32]) -> mouse::PuzzleMode {
+    // These contexts contain the corresponding stick-axis actions in the title's input map.
+    if contexts.iter().any(|h| [0xd8f9_e406, 0xe12b_dd1b, 0x6603_ad5f].contains(h)) { mouse::PuzzleMode::Both }
+    else if contexts.iter().any(|h| [0xe6d4_4067, 0xa123_9f2b, 0xec65_8ed7].contains(h)) { mouse::PuzzleMode::Left }
+    else if contexts.contains(&0xf4fd_c93b) { mouse::PuzzleMode::Right }
+    else if contexts.iter().any(|h| [0x479a_57fa, 0x1a77_3cee, 0x243f_5354, 0x2374_45ed, 0x0879_24b0].contains(h)) { mouse::PuzzleMode::RightMotion }
+    else { mouse::PuzzleMode::None }
+}
+
+#[cfg(test)]
+#[test]
+fn puzzle_contexts_select_the_correct_sticks_without_claiming_other_scenes() {
+    use mouse::PuzzleMode::{Both, Left, None, Right, RightMotion};
+    assert_eq!(puzzle_from_contexts(&[name_hash("OnFoot")]), None);
+    for hash in [0xe6d4_4067, 0xa123_9f2b, 0xec65_8ed7] {
+        assert_eq!(puzzle_from_contexts(&[name_hash("OnFoot"), hash]), Left);
+    }
+    assert_eq!(puzzle_from_contexts(&[0xf4fd_c93b]), Right);
+    for hash in [0xd8f9_e406, 0xe12b_dd1b, 0x6603_ad5f] {
+        assert_eq!(puzzle_from_contexts(&[hash]), Both);
+    }
+    for hash in [0x479a_57fa, 0x1a77_3cee, 0x243f_5354, 0x2374_45ed, 0x0879_24b0] {
+        assert_eq!(puzzle_from_contexts(&[hash]), RightMotion);
+    }
+    assert!(puzzle_action(Both, 0xf742_c141));
+    assert!(puzzle_action(Both, 0xbd20_44f6));
+    assert!(!puzzle_action(None, 0xf742_c141));
+    assert!(!puzzle_action(Left, 0xbd20_44f6));
+}
+
+fn puzzle_action(mode: mouse::PuzzleMode, hash: u32) -> bool {
+    match mode {
+        mouse::PuzzleMode::None => false,
+        mouse::PuzzleMode::Left => [0x91b5_2a34, 0x2732_ade4, 0xf742_c141, 0xd155_cccb, 0x1f8e_ef84, 0x5418_d8ab, 0xb291_5fe0, 0x597c_337f].contains(&hash),
+        mouse::PuzzleMode::Right => [0x8ca2_e22a, 0xbba2_a415].contains(&hash),
+        mouse::PuzzleMode::Both => [0xf742_c141, 0xd155_cccb, 0xbd20_44f6, 0x1aaa_e62a, 0x69b1_0623, 0x09bf_4645, 0x4fd4_e558, 0x95f2_f193, 0x64d0_4418, 0xb291_5fe0, 0x597c_337f, 0x1f8e_ef84, 0x5418_d8ab, 0xa6b7_69e9, 0x27a5_ebc0].contains(&hash),
+        mouse::PuzzleMode::RightMotion => [0xbd20_44f6, 0x1aaa_e62a, 0x39ce_21f8, 0x4b91_c57f, 0xa6b7_69e9, 0x27a5_ebc0].contains(&hash),
+    }
+}
 
 pub(super) fn vehicle_audio_active() -> bool {
     CURRENT_SCENE.load(Ordering::Acquire) == Scene::VehicleAudio as u8
@@ -1202,7 +1266,7 @@ impl FrontendDialogOrigin {
     }
 }
 
-fn scene_at_input_tick(base: usize, escape_held: bool, escape_pressed: bool) -> Scene {
+fn contexts_at_input_tick(base: usize) -> ([u32; 0x100], usize) {
     // SAFETY: installation verified the title hash; the mapper lock is held by the title.
     unsafe {
         let slots = ((base + CONTEXT_SLOTS) as *const u32).read_unaligned().min(0x100);
@@ -1215,15 +1279,18 @@ fn scene_at_input_tick(base: usize, escape_held: bool, escape_pressed: bool) -> 
             top(&mut hash, user, slot);
             if hash != 0 { contexts[count] = hash; count += 1; }
         }
-        let contexts = &contexts[..count];
-        thread_local! {
-            static PHOTO_ORIGIN: std::cell::RefCell<PhotoDialogOrigin> = std::cell::RefCell::new(PhotoDialogOrigin::default());
-            static FRONTEND_ORIGIN: std::cell::RefCell<FrontendDialogOrigin> = std::cell::RefCell::new(FrontendDialogOrigin::default());
-        }
-        let now = Instant::now();
-        let scene = PHOTO_ORIGIN.with(|origin| origin.borrow_mut().classify(contexts, escape_held, escape_pressed, now));
-        FRONTEND_ORIGIN.with(|origin| origin.borrow_mut().classify(contexts, scene, now))
+        (contexts, count)
     }
+}
+
+fn scene_at_input_tick(contexts: &[u32], escape_held: bool, escape_pressed: bool) -> Scene {
+    thread_local! {
+        static PHOTO_ORIGIN: std::cell::RefCell<PhotoDialogOrigin> = std::cell::RefCell::new(PhotoDialogOrigin::default());
+        static FRONTEND_ORIGIN: std::cell::RefCell<FrontendDialogOrigin> = std::cell::RefCell::new(FrontendDialogOrigin::default());
+    }
+    let now = Instant::now();
+    let scene = PHOTO_ORIGIN.with(|origin| origin.borrow_mut().classify(contexts, escape_held, escape_pressed, now));
+    FRONTEND_ORIGIN.with(|origin| origin.borrow_mut().classify(contexts, scene, now))
 }
 
 #[derive(Default)]
@@ -1548,6 +1615,17 @@ fn update() {
 fn update_with_scratch(scratch: &mut FrameScratch) {
     let base = BASE.load(Ordering::Acquire);
     if base == 0 { return; }
+    let (contexts, count) = contexts_at_input_tick(base);
+    let contexts = &contexts[..count];
+    let candidate = puzzle_from_contexts(contexts);
+    let candidate_context = if candidate == mouse::PuzzleMode::None { 0 } else {
+        contexts.iter().copied().find(|hash| puzzle_from_contexts(&[*hash]) == candidate).unwrap_or(0)
+    };
+    if candidate == mouse::PuzzleMode::None || !mouse::mouse_captured()
+        || (puzzle_mode() != mouse::PuzzleMode::None && PUZZLE_CONTEXT.load(Ordering::Acquire) != candidate_context)
+    {
+        set_puzzle_mode(mouse::PuzzleMode::None, 0);
+    }
     let FrameScratch { keys, presses: key_presses, filtered, current, previous, writes } = scratch;
     let Some(allowed) = sample(&HOST, keys, key_presses) else { return };
     let (buttons, dx, dy, wheel) = mouse::action_motion();
@@ -1566,7 +1644,9 @@ fn update_with_scratch(scratch: &mut FrameScratch) {
     let Some(hashes) = HASHES.get() else { return };
     let escape_held = mouse::bound_vk_held(keys, 0, 0x1b);
     let escape_pressed = key_presses.iter().any(|(key, _)| key.virtual_key == 0x1b);
-    let scene = scene_at_input_tick(base, escape_held, escape_pressed);
+    let scene = scene_at_input_tick(contexts, escape_held, escape_pressed);
+    let puzzle = if enabled && mouse::mouse_captured() { candidate } else { mouse::PuzzleMode::None };
+    set_puzzle_mode(puzzle, if puzzle == mouse::PuzzleMode::None { 0 } else { candidate_context });
     CURRENT_SCENE.store(scene as u8, Ordering::Release);
     let (bindings, _) = effective_bindings(scene, Arc::clone(&base_bindings), hashes);
     let publication = match PROMPT_PUBLICATION.try_lock() {
@@ -1604,6 +1684,7 @@ fn update_with_scratch(scratch: &mut FrameScratch) {
     if enabled {
         for binding in bindings.iter() {
             let Some(hash) = resolved_hash(&binding.name, hashes) else { continue };
+            if puzzle_action(puzzle, hash) { continue; }
             // Shooting is exclusively supplied by the existing right-trigger path.
             if Some(hash) == hashes.get(51).copied() { continue; }
             if binding.name == "action_hash_c294bf44" { continue; }
@@ -1622,7 +1703,7 @@ fn update_with_scratch(scratch: &mut FrameScratch) {
             if map_events && (Some(hash) == hashes.get(517).copied() || Some(hash) == hashes.get(519).copied()) { continue; }
             if world_mouse && hashes.get(563..=581).is_some_and(|cursor| cursor.contains(&hash)) { continue; }
             let direct_look = crate::mousehook::active() && (Some(hash) == hashes.get(6).copied() || Some(hash) == hashes.get(7).copied());
-            let mut value = evaluate(binding, action_keys, buttons, if direct_look { 0.0 } else { dx }, if direct_look { 0.0 } else { dy }, wheel);
+            let mut value = evaluate(binding, action_keys, buttons, if direct_look || puzzle != mouse::PuzzleMode::None { 0.0 } else { dx }, if direct_look || puzzle != mouse::PuzzleMode::None { 0.0 } else { dy }, wheel);
             if [309, 310].into_iter().any(|index| Some(hash) == hashes.get(index).copied())
                 && crate::vehicle::is_unarmed() == Some(true) && mouse::bound_vk_held(action_keys, buttons, 0x01) { value = 1.0; }
             if value != 0.0 { current.insert(hash, value); }

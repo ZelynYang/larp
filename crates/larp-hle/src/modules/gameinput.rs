@@ -527,6 +527,42 @@ fn with_keys(pad: PadState, keys: &PadState) -> PadState {
     }
 }
 
+fn with_puzzle_keys(pad: PadState, keys: &PadState, puzzle: bool) -> PadState {
+    let mut result = with_keys(pad, keys);
+    if puzzle {
+        if pad.left_x.hypot(pad.left_y) > 0.25 { (result.left_x, result.left_y) = (pad.left_x, pad.left_y); }
+        if pad.right_x.hypot(pad.right_y) > 0.25 { (result.right_x, result.right_y) = (pad.right_x, pad.right_y); }
+    }
+    result
+}
+
+fn apply_puzzle_sticks(pad: &mut PadState, stick: PadState, mode: mouse::PuzzleMode) {
+    if mode != mouse::PuzzleMode::None {
+        pad.left_x = stick.left_x;
+        pad.left_y = stick.left_y;
+        pad.right_x = stick.right_x;
+        pad.right_y = stick.right_y;
+    }
+}
+
+#[test]
+fn puzzle_mouse_sticks_do_not_discard_physical_buttons_or_triggers() {
+    let physical = PadState { buttons: A, right_trigger: 0.7, ..PadState::default() };
+    let mut keys = PadState { left_x: 1.0, right_y: 1.0, ..PadState::default() };
+    let stick = PadState { left_x: -0.5, left_y: 0.25, right_x: 0.5, right_y: 0.25, ..PadState::default() };
+    apply_puzzle_sticks(&mut keys, stick, mouse::PuzzleMode::Both);
+    let output = with_keys(physical, &keys);
+    assert_eq!(output, PadState { buttons: A, right_trigger: 0.7, ..stick });
+    apply_puzzle_sticks(&mut keys, PadState::default(), mouse::PuzzleMode::None);
+    assert_eq!(keys, stick);
+    assert_eq!(with_keys(physical, &PadState::default()), physical);
+    let physical = PadState { right_x: -0.8, right_y: 0.4, ..physical };
+    let output = with_puzzle_keys(physical, &keys, true);
+    assert_eq!((output.right_x, output.right_y), (physical.right_x, physical.right_y));
+    assert_eq!((output.left_x, output.left_y), (stick.left_x, stick.left_y));
+    assert_eq!(with_puzzle_keys(physical, &keys, false), with_keys(physical, &keys));
+}
+
 #[test]
 fn mapped_right_trigger_preserves_other_controller_inputs() {
     let physical = PadState {
@@ -1004,6 +1040,7 @@ struct Slot {
 struct State {
     mapped: bool,
     taps: [taps::Taps; FALLBACK + 1],
+    puzzle: mouse::PuzzleStick,
     slots: [Slot; DEVICES],
     callbacks: Vec<Registration>,
     /// Asynchronous enumerations, delivered by the next poll.
@@ -1060,6 +1097,7 @@ impl Hub {
             state: Mutex::new(State {
                 mapped: true,
                 taps: Default::default(),
+                puzzle: Default::default(),
                 slots: Default::default(),
                 callbacks: Vec::new(),
                 pending: Vec::new(),
@@ -1214,14 +1252,21 @@ impl State {
             let enabled = mouse::mnk_enabled();
             let seat = if enabled { crate::vehicle::seat() } else { crate::vehicle::Seat::None };
             let audio = enabled && actions::vehicle_audio_active();
-            let wheel_active = enabled && !audio && (crate::mousehook::refresh_radial_wheel_cache() || actions::wheel_opening(&keys, buttons, enabled));
+            let puzzle = if enabled && mouse::mouse_captured() { actions::puzzle_mode() } else { mouse::PuzzleMode::None };
+            let wheel_active = enabled && puzzle == mouse::PuzzleMode::None && !audio && (crate::mousehook::refresh_radial_wheel_cache() || actions::wheel_opening(&keys, buttons, enabled));
             let motion = mouse::wheel_pad_motion(wheel_active);
             let mut pad = actions::direct_pad(&keys, buttons, seat, enabled, wheel_active, motion);
+            let stick = mouse::puzzle_pad(&mut self.puzzle, puzzle);
+            apply_puzzle_sticks(&mut pad, stick, puzzle);
             if !audio && !wheel_active && seat != crate::vehicle::Seat::AircraftPilot && mouse::mouse_captured() && !crate::mapmouse::is_map_active()
                 && actions::fire(&keys, buttons, enabled) { pad.right_trigger = 1.0; }
             pad
-        } else if mapped { fallback(&keys) } else { PadState::default() };
+        } else {
+            mouse::puzzle_pad(&mut self.puzzle, mouse::PuzzleMode::None);
+            if mapped { fallback(&keys) } else { PadState::default() }
+        };
         let capture = mapped && mouse::mouse_captured();
+        let puzzle_active = capture && direct && actions::puzzle_mode() != mouse::PuzzleMode::None;
         let fallback = (!any_pad).then(PadState::default);
         for (slot, pad) in pads.into_iter().chain([fallback]).enumerate() {
             // The keyboard also presses every connected pad: hosts list
@@ -1230,7 +1275,7 @@ impl State {
             // stand-in is gone, so a title waiting on "its" pad (at its
             // start screen) never heard the keyboard.
             let keys = self.taps[slot].poll(typed, capture && pad.is_some(), now);
-            let pad = pad.map(|p| with_keys(p, &keys));
+            let pad = pad.map(|p| with_puzzle_keys(p, &keys, puzzle_active));
             self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
         }
         self.update(devices, KEYBOARD, Some(Value::Keys(if direct { Vec::new() } else { keys })), now, &mut events);

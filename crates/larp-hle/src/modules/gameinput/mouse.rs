@@ -100,6 +100,8 @@ fn deliberate_motion(dx: i32, dy: i32) -> bool {
     dx.saturating_abs().saturating_add(dy.saturating_abs()) >= DELIBERATE_MOTION_COUNTS
 }
 
+static PUZZLE_DX: AtomicI32 = AtomicI32::new(0);
+static PUZZLE_DY: AtomicI32 = AtomicI32::new(0);
 static RAW_DX: AtomicI32 = AtomicI32::new(0);
 static RAW_DY: AtomicI32 = AtomicI32::new(0);
 static WHEEL_ACCUM: AtomicI32 = AtomicI32::new(0);
@@ -207,6 +209,7 @@ const MAP_HINT_MAX_AGE_US: u64 = 50_000;
 
 pub fn right_stick_mouse_active() -> bool {
     RIGHT_STICK_MOUSE_ACTIVE.load(Ordering::Relaxed)
+        || (mouse_captured() && super::actions::puzzle_mode() != PuzzleMode::None)
 }
 
 pub(crate) const MIN_SENS: f32 = 0.05;
@@ -2223,6 +2226,7 @@ pub(super) fn set_test_capture(captured: bool) {
 pub(super) fn discard_motion() {
     RAW_DX.store(0, Ordering::Relaxed);
     RAW_DY.store(0, Ordering::Relaxed);
+    reset_puzzle_motion();
     WHEEL_ACCUM.store(0, Ordering::Relaxed);
     ACTION_PRESSED.store(0, Ordering::Relaxed);
     TRIGGER_PRESSED.store(0, Ordering::Relaxed);
@@ -2480,12 +2484,16 @@ fn accumulate_mouse_motion(dx: i32, dy: i32) {
     RAW_DX.fetch_add(dx, Ordering::Relaxed);
     RAW_DY.fetch_add(dy, Ordering::Relaxed);
     if direct_actions_active() {
+        if super::actions::puzzle_mode() != PuzzleMode::None {
+            PUZZLE_DX.fetch_add(dx, Ordering::Relaxed);
+            PUZZLE_DY.fetch_add(dy, Ordering::Relaxed);
+        }
         WHEEL_PAD_DX.fetch_add(dx, Ordering::Relaxed);
         WHEEL_PAD_DY.fetch_add(dy, Ordering::Relaxed);
     }
     if dx != 0 || dy != 0 { crate::vehicle::note_mouse_motion(); }
     if deliberate_motion(dx, dy) { super::note_input(super::LastInput::KeyboardMouse); }
-    if !RIGHT_STICK_MOUSE_ACTIVE.load(Ordering::Relaxed) { crate::mousehook::add_motion(dx, dy); }
+    if !right_stick_mouse_active() { crate::mousehook::add_motion(dx, dy); }
 }
 
 #[cfg(windows)]
@@ -3368,6 +3376,92 @@ fn apply_driving_overrides(
         }
     }
     *left_y = on(0x10) - on(0x11);
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum PuzzleMode { #[default] None, Left, Right, Both, RightMotion }
+
+#[derive(Default)]
+pub(super) struct PuzzleStick { mode: PuzzleMode, position: (f32, f32), motion_until: u64, epoch: u64 }
+
+impl PuzzleStick {
+    fn update(&mut self, mode: PuzzleMode, dx: f32, dy: f32, range: f32, now: u64) -> PadState {
+        if self.mode != mode { self.position = (0.0, 0.0); self.motion_until = 0; self.mode = mode; }
+        if mode == PuzzleMode::None { return PadState::default(); }
+        let range = range * 0.5;
+        if mode == PuzzleMode::RightMotion {
+            if dx != 0.0 || dy != 0.0 {
+                self.position = normalize_unit_circle(dx / (range / 8.0), -dy / (range / 8.0));
+                self.motion_until = now.saturating_add(50_000);
+            } else if now >= self.motion_until { self.position = (0.0, 0.0); }
+        } else {
+            self.position = drag_step(self.position, dx, dy, range, false);
+        }
+        let (x, y) = drag_output(self.position);
+        let mut pad = PadState::default();
+        if matches!(mode, PuzzleMode::Left | PuzzleMode::Both) {
+            pad.left_x = if mode == PuzzleMode::Both { -x } else { x };
+            pad.left_y = y;
+        }
+        if matches!(mode, PuzzleMode::Right | PuzzleMode::Both | PuzzleMode::RightMotion) {
+            pad.right_x = x;
+            pad.right_y = y;
+        }
+        pad
+    }
+}
+
+pub(super) fn reset_puzzle_motion() {
+    PUZZLE_DX.store(0, Ordering::Relaxed);
+    PUZZLE_DY.store(0, Ordering::Relaxed);
+}
+
+pub(super) fn puzzle_pad(stick: &mut PuzzleStick, mode: PuzzleMode) -> PadState {
+    let dx = PUZZLE_DX.swap(0, Ordering::Relaxed) as f32;
+    let dy = PUZZLE_DY.swap(0, Ordering::Relaxed) as f32;
+    let epoch = super::actions::puzzle_epoch();
+    if stick.epoch != epoch { *stick = PuzzleStick { epoch, ..PuzzleStick::default() }; }
+    stick.update(mode, dx, dy, drag_range(), super::now())
+}
+
+#[cfg(test)]
+#[test]
+fn puzzle_mouse_controls_each_stick_and_resets_after_exit() {
+    let mut stick = PuzzleStick::default();
+    let left = stick.update(PuzzleMode::Left, 200.0, -100.0, 400.0, 0);
+    assert!(left.left_x > 0.0 && left.left_y > 0.0);
+    assert_eq!((left.right_x, left.right_y), (0.0, 0.0));
+    assert_eq!(stick.update(PuzzleMode::Left, 0.0, 0.0, 400.0, 1), left);
+    let right = stick.update(PuzzleMode::Right, 200.0, -100.0, 400.0, 2);
+    assert_eq!((right.left_x, right.left_y), (0.0, 0.0));
+    assert_eq!((right.right_x, right.right_y), (left.left_x, left.left_y));
+    let both = stick.update(PuzzleMode::Both, 200.0, -100.0, 400.0, 3);
+    assert_eq!(both.left_x, -both.right_x);
+    assert_eq!(both.left_y, both.right_y);
+    assert_eq!(stick.update(PuzzleMode::None, 0.0, 0.0, 400.0, 4), PadState::default());
+    assert_eq!(stick.update(PuzzleMode::Both, 0.0, 0.0, 400.0, 5), PadState::default());
+}
+
+#[cfg(test)]
+#[test]
+fn puzzle_mouse_uses_twice_the_drag_sensitivity() {
+    let mut position = PuzzleStick::default();
+    let moved = position.update(PuzzleMode::Right, 100.0, 0.0, 400.0, 0);
+    assert_eq!(moved.right_x, drag_output((0.5, 0.0)).0);
+    let mut motion = PuzzleStick::default();
+    let moved = motion.update(PuzzleMode::RightMotion, 5.0, 0.0, 400.0, 0);
+    assert_eq!(moved.right_x, drag_output((0.2, 0.0)).0);
+}
+
+#[cfg(test)]
+#[test]
+fn puzzle_motion_survives_a_slow_read_but_returns_to_centre() {
+    let mut stick = PuzzleStick::default();
+    let moved = stick.update(PuzzleMode::RightMotion, 20.0, -10.0, 400.0, 1);
+    assert!(moved.right_x > 0.0 && moved.right_y > 0.0);
+    assert_eq!(stick.update(PuzzleMode::RightMotion, 0.0, 0.0, 400.0, 40_001), moved);
+    assert_eq!(stick.update(PuzzleMode::RightMotion, 0.0, 0.0, 400.0, 50_001), PadState::default());
 }
 
 /// The game's stick dead zone, cleared radially for the puzzle drag (as the
