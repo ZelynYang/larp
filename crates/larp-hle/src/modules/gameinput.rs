@@ -1254,11 +1254,12 @@ impl State {
             let audio = enabled && actions::vehicle_audio_active();
             let puzzle = if enabled && mouse::mouse_captured() { actions::puzzle_mode() } else { mouse::PuzzleMode::None };
             let wheel_active = enabled && puzzle == mouse::PuzzleMode::None && !audio && (crate::mousehook::refresh_radial_wheel_cache() || actions::wheel_opening(&keys, buttons, enabled));
-            let motion = mouse::wheel_pad_motion(wheel_active);
+            let radar = enabled && actions::radar_active() && mouse::mouse_captured();
+            let motion = mouse::wheel_pad_motion(wheel_active || radar);
             let mut pad = actions::direct_pad(&keys, buttons, seat, enabled, wheel_active, motion);
             let stick = mouse::puzzle_pad(&mut self.puzzle, puzzle);
             apply_puzzle_sticks(&mut pad, stick, puzzle);
-            if !audio && !wheel_active && seat != crate::vehicle::Seat::AircraftPilot && mouse::mouse_captured() && !crate::mapmouse::is_map_active()
+            if !audio && !wheel_active && !radar && seat != crate::vehicle::Seat::AircraftPilot && mouse::mouse_captured() && !crate::mapmouse::is_map_active()
                 && actions::fire(&keys, buttons, enabled) { pad.right_trigger = 1.0; }
             pad
         } else {

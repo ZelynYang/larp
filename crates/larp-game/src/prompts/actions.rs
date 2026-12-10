@@ -33,6 +33,7 @@ static BINDINGS: OnceLock<Bindings> = OnceLock::new();
 static DRAWN: OnceLock<HashSet<u32>> = OnceLock::new();
 static READY: AtomicBool = AtomicBool::new(false);
 static MINIGAME_TRIGGER: AtomicBool = AtomicBool::new(false);
+static RADAR_LOCATION: AtomicBool = AtomicBool::new(false);
 static PHONE_BUTTONS: RwLock<Option<[u32; 4]>> = RwLock::new(None);
 static PHOTO_BUTTONS: RwLock<Option<[u32; 8]>> = RwLock::new(None);
 static VEHICLE_AUDIO_ACTIONS: RwLock<Option<[u32; 6]>> = RwLock::new(None);
@@ -58,6 +59,8 @@ pub fn photo_button_actions(actions: Option<[u32; 8]>) {
 pub fn vehicle_audio_actions(actions: Option<[u32; 6]>) {
     *VEHICLE_AUDIO_ACTIONS.write().unwrap_or_else(|e| e.into_inner()) = actions;
 }
+
+pub fn radar_location_prompt(active: bool) { RADAR_LOCATION.store(active, Ordering::Release); }
 
 pub fn minigame_trigger_prompt(active: bool) {
     MINIGAME_TRIGGER.store(active, Ordering::Release);
@@ -253,6 +256,24 @@ fn vehicle_audio_keys(actions: [u32; 6], bindings: &HashMap<u32, Vec<u32>>, draw
     Some(icons)
 }
 
+pub(super) fn radar_location_original_icons(original: &[u32]) -> Option<Vec<u32>> {
+    let bindings = BINDINGS.get()?;
+    if !READY.load(Ordering::Acquire) || !(bindings.active)() || !RADAR_LOCATION.load(Ordering::Acquire) { return None; }
+    let drawn = DRAWN.get()?;
+    radar_location_selection(original, drawn)
+}
+
+fn radar_location_selection(original: &[u32], drawn: &HashSet<u32>) -> Option<Vec<u32>> {
+    if !original.iter().any(|id| matches!(id, 25 | 39)) { return None; }
+    let mut result = Vec::new();
+    for &id in original {
+        let parameter = match id { 25 => MOUSE_LEFT, 39 => u32::from(b'M'), _ => { result.push(id); continue; } };
+        if !drawn.contains(&parameter) { return None; }
+        result.push(FIRST_ICON + parameter);
+    }
+    Some(result)
+}
+
 pub(super) fn minigame_trigger_original_icons(original: &[u32]) -> Option<Vec<u32>> {
     minigame_trigger_original_selection(original, minigame_trigger_active(), DRAWN.get()?)
 }
@@ -407,6 +428,13 @@ mod tests {
             assert_eq!(mouse_shapes(parameter).unwrap().len(), 4);
         }
         assert!(mouse_shapes(0x1003).is_none());
+    }
+
+    #[test]
+    fn radar_location_icons_follow_view_and_stick_click() {
+        let drawn = HashSet::from([MOUSE_LEFT, u32::from(b'M')]);
+        assert_eq!(radar_location_selection(&[39, 25], &drawn), Some(vec![FIRST_ICON + u32::from(b'M'), FIRST_ICON + MOUSE_LEFT]));
+        assert_eq!(radar_location_selection(&[30], &drawn), None);
     }
 
     #[test]
@@ -573,6 +601,13 @@ mod tests {
             assert!(bindings.sources.try_write().is_ok());
             Some(vec![1])
         }), Some(vec![FIRST_ICON + u32::from(b'E')]));
+    }
+
+    #[test]
+    fn a_group_shows_only_its_bound_marker_key() {
+        let bindings = HashMap::from([(854, vec![u32::from(b'Q')]), (855, vec![])]);
+        let drawn = HashSet::from([u32::from(b'Q')]);
+        assert_eq!(select(b"ACTION_MARKER", &bindings, &drawn, |_| Some(vec![854, 855])), Some(vec![FIRST_ICON + u32::from(b'Q')]));
     }
 
     #[test]

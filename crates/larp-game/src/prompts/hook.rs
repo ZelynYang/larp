@@ -383,12 +383,20 @@ extern "system" fn resolve_input(this: *mut c_void, token: *const c_char, length
         let token = unsafe { std::slice::from_raw_parts(token.cast::<u8>(), length) };
         super::actions::input_icons(token, |token| group_members(title, token))
     } else { None };
-    let ids = if let Some(ids) = resolved { ids } else if original > 0 && !out.is_null() {
+    let radar = if original > 0 && !out.is_null() {
+        // SAFETY: the original resolver has initialised the record on success.
+        let native = unsafe { std::ptr::read_unaligned(out) };
+        usize::try_from(native.count).ok().filter(|&count| count <= native.ids.len())
+            .and_then(|count| super::actions::radar_location_original_icons(&native.ids[..count]))
+    } else { None };
+    let ids = if let Some(ids) = radar.or(resolved) { ids } else if original > 0 && !out.is_null() {
         // SAFETY: the original resolver has initialised this output when it returned an icon.
         let native = unsafe { std::ptr::read_unaligned(out) };
         if let Ok(count) = usize::try_from(native.count) && count <= native.ids.len() {
             let original_ids = &native.ids[..count];
-            if let Some(ids) = super::actions::minigame_trigger_original_icons(original_ids) {
+            if let Some(ids) = super::actions::radar_location_original_icons(original_ids) {
+                ids
+            } else if let Some(ids) = super::actions::minigame_trigger_original_icons(original_ids) {
                 ids
             } else if let Some(ids) = super::actions::phone_original_icons(original_ids) {
                 if !PHONE_ICON_SERVED.swap(true, Ordering::Relaxed) {

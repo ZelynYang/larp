@@ -209,7 +209,7 @@ const MAP_HINT_MAX_AGE_US: u64 = 50_000;
 
 pub fn right_stick_mouse_active() -> bool {
     RIGHT_STICK_MOUSE_ACTIVE.load(Ordering::Relaxed)
-        || (mouse_captured() && super::actions::puzzle_mode() != PuzzleMode::None)
+        || (mouse_captured() && (super::actions::puzzle_mode() != PuzzleMode::None || (direct_actions_active() && super::actions::radar_active())))
 }
 
 pub(crate) const MIN_SENS: f32 = 0.05;
@@ -1384,7 +1384,8 @@ pub(super) fn validate_actions() -> Result<(), String> {
             || name.starts_with("frontend_dialog_input_") || name.starts_with("frontend_dialog_action_")
             || name.starts_with("document_input_") || name.starts_with("document_action_")
             || name.starts_with("phone_input_") || name.starts_with("phone_action_")
-            || name.starts_with("vehicle_audio_input_") || name.starts_with("vehicle_audio_action_") {
+            || name.starts_with("vehicle_audio_input_") || name.starts_with("vehicle_audio_action_")
+            || name.starts_with("radar_input_") || name.starts_with("radar_action_") {
             super::actions::parse_sources(value).map_err(|e| format!("{name}: {e}"))?;
         }
     }

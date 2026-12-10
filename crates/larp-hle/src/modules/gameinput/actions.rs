@@ -1094,7 +1094,7 @@ const CONTEXT_USER: usize = 0x0ab7_a315;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
-enum Scene { #[default] Normal, Photo, Document, Phone, VehicleAudio, PhotoDialog, FrontendDialog }
+enum Scene { #[default] Normal, Photo, Document, Phone, VehicleAudio, PhotoDialog, FrontendDialog, Radar }
 
 static CURRENT_SCENE: AtomicU8 = AtomicU8::new(Scene::Normal as u8);
 static PUZZLE_MODE: AtomicU8 = AtomicU8::new(0);
@@ -1163,6 +1163,8 @@ fn puzzle_action(mode: mouse::PuzzleMode, hash: u32) -> bool {
     }
 }
 
+pub(super) fn radar_active() -> bool { CURRENT_SCENE.load(Ordering::Acquire) == Scene::Radar as u8 }
+
 pub(super) fn vehicle_audio_active() -> bool {
     CURRENT_SCENE.load(Ordering::Acquire) == Scene::VehicleAudio as u8
 }
@@ -1173,12 +1175,14 @@ fn scene_from_contexts(contexts: &[u32]) -> Scene {
     else if contexts.contains(&name_hash("DocumentMenus")) { Scene::Document }
     else if contexts.iter().any(|h| [0x908c_e3b8, 0xeac5_f72d, 0x8887_6a14, 0x3086_6295, 0x7f93_b6f9].contains(h)) { Scene::Phone }
     else if contexts.contains(&name_hash("InVehicle")) && contexts.contains(&0x2fa3_a5a7) { Scene::VehicleAudio }
+    else if contexts.contains(&0x3053_af51) { Scene::Radar }
     else { Scene::Normal }
 }
 
 fn scene_bindings(scene: Scene, base: &[Binding], hashes: &[u32], custom: &HashMap<String, String>) -> Vec<Binding> {
     let overrides: &[(usize, &str)] = match scene {
         Scene::Normal => &[],
+        Scene::Radar => &[(1, "C"), (362, "M"), (524, "Mouse1"), (854, "Q"), (855, "none")],
         Scene::Photo => &[(6, "L, -J"), (7, "K, -I"), (65, "D, -A"), (66, "S, -W"), (423, "S, -W"), (424, "D, -A"),
             (433, "PageUp"), (434, "PageDown"), (435, "Q"), (436, "E"),
             (517, "Space"), (518, "Esc"), (519, "R"), (524, "R")],
@@ -1193,11 +1197,21 @@ fn scene_bindings(scene: Scene, base: &[Binding], hashes: &[u32], custom: &HashM
     for &(index, value) in overrides {
         let Some(target) = hashes.get(index) else { continue };
         if let Some(binding) = result.iter_mut().find(|binding| resolved_hash(&binding.name, hashes) == Some(*target)) {
-            let prefix = match scene { Scene::Photo => "photo", Scene::PhotoDialog => "photo_dialog", Scene::FrontendDialog => "frontend_dialog", Scene::Document => "document", Scene::Phone => "phone", Scene::VehicleAudio => "vehicle_audio", Scene::Normal => unreachable!() };
+            let prefix = match scene { Scene::Photo => "photo", Scene::PhotoDialog => "photo_dialog", Scene::FrontendDialog => "frontend_dialog", Scene::Document => "document", Scene::Phone => "phone", Scene::VehicleAudio => "vehicle_audio", Scene::Radar => "radar", Scene::Normal => unreachable!() };
             let named = format!("{prefix}_{}", CATALOG[index].0);
             let numeric = format!("{prefix}_action_{index}");
             let value = custom.get(&named).or_else(|| custom.get(&numeric)).map_or(value, String::as_str);
             binding.sources = parse_sources(value).expect("validated scene binding");
+        }
+    }
+    if scene == Scene::Radar && target_binding(&result, hashes, 1).is_some_and(|binding| {
+        binding.sources.iter().any(|&(sign, source)| sign > 0.0 && source == Source::Key(b'C'))
+    }) {
+        for index in [55, 61, 62, 63, 113, 134] {
+            let Some(target) = hashes.get(index) else { continue };
+            if let Some(binding) = result.iter_mut().find(|binding| resolved_hash(&binding.name, hashes) == Some(*target)) {
+                binding.sources.retain(|&(_, source)| source != Source::Key(b'C'));
+            }
         }
     }
     result
@@ -1527,6 +1541,7 @@ pub(super) fn direct_pad(keys: &[KeyState], buttons: u32, seat: crate::vehicle::
     if !enabled { return PadState::default(); }
     let Some(hashes) = HASHES.get() else { return PadState::default() };
     let audio = vehicle_audio_active();
+    let radar = radar_active() && mouse::mouse_captured();
     let base = mouse::action_bindings();
     let bindings = if audio { effective_bindings(Scene::VehicleAudio, base, hashes).0 } else { base };
     let mut pad = if audio {
@@ -1534,6 +1549,12 @@ pub(super) fn direct_pad(keys: &[KeyState], buttons: u32, seat: crate::vehicle::
     } else if seat == crate::vehicle::Seat::AircraftPilot && !wheel_active {
         flight_pad(&bindings, hashes, keys, buttons)
     } else { PadState::default() };
+    if radar {
+        pad.right_x = motion.0;
+        pad.right_y = motion.1;
+        if mouse::bound_vk_held(keys, buttons, b'M') { pad.buttons |= super::VIEW; }
+        if mouse::bound_vk_held(keys, buttons, 0x01) { pad.buttons |= super::RIGHT_STICK; }
+    }
     if seat != crate::vehicle::Seat::None && named_value(&bindings, "input_veh_open_vehicle_menu", keys, buttons) > 0.0 {
         pad.buttons |= super::LEFT;
     }
@@ -1666,6 +1687,7 @@ fn update_with_scratch(scratch: &mut FrameScratch) {
     let puzzle = if enabled && mouse::mouse_captured() { candidate } else { mouse::PuzzleMode::None };
     set_puzzle_mode(puzzle, if puzzle == mouse::PuzzleMode::None { 0 } else { candidate_context });
     CURRENT_SCENE.store(scene as u8, Ordering::Release);
+    larp_game::prompts::radar_location_prompt(scene == Scene::Radar && enabled);
     let (bindings, _) = effective_bindings(scene, Arc::clone(&base_bindings), hashes);
     larp_game::prompts::minigame_trigger_prompt(minigame_mouse_trigger(&bindings, hashes, puzzle));
     let publication = match PROMPT_PUBLICATION.try_lock() {
@@ -1720,7 +1742,7 @@ fn update_with_scratch(scratch: &mut FrameScratch) {
             if seat == crate::vehicle::Seat::AircraftPilot
                 && FLIGHT_NATIVE_ACTIONS.iter().any(|&index| Some(hash) == hashes.get(index).copied()) { continue; }
             if map_events && (Some(hash) == hashes.get(517).copied() || Some(hash) == hashes.get(519).copied()) { continue; }
-            if world_mouse && hashes.get(563..=581).is_some_and(|cursor| cursor.contains(&hash)) { continue; }
+            if world_mouse && scene != Scene::Radar && hashes.get(563..=581).is_some_and(|cursor| cursor.contains(&hash)) { continue; }
             let direct_look = crate::mousehook::active() && (Some(hash) == hashes.get(6).copied() || Some(hash) == hashes.get(7).copied());
             let mut value = evaluate(binding, action_keys, buttons, if direct_look || puzzle != mouse::PuzzleMode::None { 0.0 } else { dx }, if direct_look || puzzle != mouse::PuzzleMode::None { 0.0 } else { dy }, wheel);
             if [309, 310].into_iter().any(|index| Some(hash) == hashes.get(index).copied())
@@ -1815,6 +1837,38 @@ mod tests {
         ] {
             assert_eq!((CATALOG[index].0, CATALOG[index].2), (name, value));
         }
+    }
+
+    #[test]
+    fn radar_menu_uses_c_for_camera_and_only_q_for_markers() {
+        let hashes: Vec<u32> = (0..ACTION_COUNT as u32).collect();
+        let base: Vec<Binding> = [(1, "V"), (55, "C, B"), (61, "C"), (62, "C"), (63, "C"),
+            (113, "C"), (134, "C"), (138, "V"), (362, "M"), (524, "R"), (854, "Q"), (855, "Tab")]
+            .into_iter().map(|(index, source)| Binding { name: format!("action_{index}"), sources: parse_sources(source).unwrap() }).collect();
+        assert_eq!(scene_from_contexts(&[name_hash("OnFoot"), 0x3053_af51]), Scene::Radar);
+        assert_eq!(scene_from_contexts(&[name_hash("OnFoot")]), Scene::Normal);
+        let radar = scene_bindings(Scene::Radar, &base, &hashes, &HashMap::new());
+        let prompts: BTreeMap<_, _> = binding_prompts(&radar, &hashes).into_iter().collect();
+        assert_eq!(prompts.get(&1), Some(&vec![u32::from(b'C')]));
+        assert_eq!(prompts.get(&854), Some(&vec![u32::from(b'Q')]));
+        assert_eq!(prompts.get(&855), Some(&Vec::new()));
+        assert_eq!(prompts.get(&55), Some(&vec![u32::from(b'B')]));
+        for index in [61, 62, 63, 113, 134] { assert_eq!(prompts.get(&index), Some(&Vec::new())); }
+        assert_eq!(prompts.get(&138), Some(&vec![u32::from(b'V')]));
+        assert_eq!(prompts.get(&362), Some(&vec![u32::from(b'M')]));
+        assert_eq!(prompts.get(&524), Some(&vec![0x1000]));
+        let c = KeyState { virtual_key: b'C', ..KeyState::default() };
+        let q = KeyState { virtual_key: b'Q', ..KeyState::default() };
+        let tab = KeyState { virtual_key: 0x09, ..KeyState::default() };
+        assert_eq!(binding_value(&radar, &hashes, 1, &[c], 0), 1.0);
+        assert_eq!(binding_value(&radar, &hashes, 854, &[q], 0), 1.0);
+        assert_eq!(binding_value(&radar, &hashes, 855, &[tab], 0), 0.0);
+        for index in [55, 61, 62, 63, 113, 134] { assert_eq!(binding_value(&radar, &hashes, index, &[c], 0), 0.0); }
+        assert_eq!(scene_bindings(Scene::Normal, &base, &hashes, &HashMap::new()), base);
+        let custom = HashMap::from([("radar_action_1".to_owned(), "N".to_owned())]);
+        let rebound = scene_bindings(Scene::Radar, &base, &hashes, &custom);
+        assert_eq!(target_binding(&rebound, &hashes, 1).unwrap().sources, parse_sources("N").unwrap());
+        assert_eq!(target_binding(&rebound, &hashes, 134).unwrap().sources, parse_sources("C").unwrap());
     }
 
     #[test]
