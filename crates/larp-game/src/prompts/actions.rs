@@ -485,7 +485,7 @@ mod tests {
     fn action_symbols_survive_combining_controller_and_keyboard_looks() {
         let original = icon_movie(&known_icons());
         let (keys, _) = draw(&original, &square).unwrap();
-        let (combined, _) = super::super::with_alternates(&keys, &[(None, &original), (Some(super::super::Style::KeyCaps), &keys)]).unwrap();
+        let (combined, _) = super::super::with_alternates(&keys, &[(None, &original), (Some(super::super::Style::KeyCaps), &keys)], false).unwrap();
         let movie = gfx::Movie::parse(&combined).unwrap();
         for parameter in [u32::from(b'F'), 0x1000, MOVE_CLUSTER, LOOK_CLUSTER, UP_DOWN_ICON] {
             assert!(movie.classes().unwrap().iter().any(|(_, name)| icon_number(name) == Some(FIRST_ICON + parameter)));
