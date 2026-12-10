@@ -43,6 +43,8 @@
       "bindings.action.map": "開啟地圖",
       "bindings.action.marker": "新增／移除標記",
       "bindings.action.melee": "近戰攻擊",
+      "bindings.action.melee_heavy": "近戰重擊",
+      "bindings.action.vehicle_menu": "載具選單",
       "bindings.action.next_weapon": "下一個武器",
       "bindings.action.pause": "暫停選單",
       "bindings.action.phone": "手機",

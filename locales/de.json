@@ -44,6 +44,8 @@
         "bindings.action.map": "Karte öffnen",
         "bindings.action.marker": "Markierung setzen / löschen",
         "bindings.action.melee": "Nahkampfangriff",
+        "bindings.action.melee_heavy": "Schwerer Nahkampfangriff",
+        "bindings.action.vehicle_menu": "Fahrzeugmenü",
         "bindings.action.next_weapon": "Nächste Waffe",
         "bindings.action.pause": "Pausenmenü",
         "bindings.action.phone": "Telefon",

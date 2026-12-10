@@ -58,7 +58,7 @@ unsafe extern "C" fn selected(_: u64, slot: *mut u64) {
     let Some(context) = CALLS.with(|calls| calls.borrow_mut().pop()) else { std::process::abort() };
     // SAFETY: the after thunk's writable return slot belongs to the saved call.
     unsafe { *slot = context.ret; }
-    let enabled = mouse::controls_mode() == mouse::ControlsMode::Direct && mouse::mnk_enabled();
+    let enabled = mouse::direct_actions_active() && mouse::mnk_enabled();
     if !enabled || context.count == 0 { return; }
     // SAFETY: the original selector just initialised its caller-provided DeviceRef output.
     let selected = unsafe { (*context.out).id.iter().any(|&byte| byte != 0) };

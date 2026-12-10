@@ -38,6 +38,8 @@
     "bindings.action.map": "Открыть карту",
     "bindings.action.marker": "Добавить / убрать метку",
     "bindings.action.melee": "Атака в ближнем бою",
+    "bindings.action.melee_heavy": "Сильная атака ближнего боя",
+    "bindings.action.vehicle_menu": "Меню транспорта",
     "bindings.action.next_weapon": "Следующее оружие",
     "bindings.action.pause": "Меню паузы",
     "bindings.action.phone": "Телефон",

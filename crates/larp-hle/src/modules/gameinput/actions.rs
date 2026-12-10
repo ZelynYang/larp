@@ -83,7 +83,7 @@ pub(crate) const CATALOG: &[(&str, &str, &str, &str, &[&str])] = &[
     ("input_open_wheel_menu", "[074] Open Wheel Menu", "Tab", "Action 74. PC convention; not individually gameplay-verified.", &["action_74"]),
     ("action_75", "[075] Unidentified action", "Tab", "Action 75. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3008; independently editable.", &[]),
     ("action_76", "[076] Unidentified action", "F", "Action 76. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3004; independently editable.", &[]),
-    ("input_pickup", "[077] Pickup", "F", "Action 77. PC convention; not individually gameplay-verified.", &["action_77"]),
+    ("input_pickup", "[077] Pickup", "E", "Action 77. PC convention; not individually gameplay-verified.", &["action_77"]),
     ("input_ignite", "[078] Ignite", "F", "Action 78. PC convention; not individually gameplay-verified.", &["action_78"]),
     ("input_sniper_zoom", "[079] Sniper Zoom", "WheelUp, -WheelDown", "Action 79. PC convention; not individually gameplay-verified.", &["action_79"]),
     ("input_sniper_zoom_in_only", "[080] Sniper Zoom In Only", "WheelUp", "Action 80. PC convention; not individually gameplay-verified.", &["action_80"]),
@@ -107,8 +107,8 @@ pub(crate) const CATALOG: &[(&str, &str, &str, &str, &[&str])] = &[
     ("input_iron_sight", "[098] Iron Sight", "WheelUp", "Action 98. PC convention; not individually gameplay-verified.", &["action_98"]),
     ("input_aim_in_air", "[099] Aim In Air", "U", "Action 99. PC convention; not individually gameplay-verified.", &["action_99"]),
     ("input_switch_firing_mode", "[100] Switch Firing Mode", "B", "Action 100. PC convention; not individually gameplay-verified.", &["action_100"]),
-    ("input_context", "[101] Context", "F", "Action 101. PC convention; not individually gameplay-verified.", &["action_101"]),
-    ("input_context_secondary", "[102] Context Secondary", "F", "Action 102. PC convention; not individually gameplay-verified.", &["action_102"]),
+    ("input_context", "[101] Context", "E", "Action 101. PC convention; not individually gameplay-verified.", &["action_101"]),
+    ("input_context_secondary", "[102] Context Secondary", "E", "Action 102. PC convention; not individually gameplay-verified.", &["action_102"]),
     ("input_weapon_special", "[103] Weapon Special", "F", "Action 103. PC convention; not individually gameplay-verified.", &["action_103"]),
     ("input_weapon_special_two", "[104] Weapon Special Two", "E", "Action 104. PC convention; not individually gameplay-verified.", &["action_104"]),
     ("input_dive", "[105] Dive", "Q", "Action 105. PC convention; not individually gameplay-verified.", &["action_105"]),
@@ -128,7 +128,7 @@ pub(crate) const CATALOG: &[(&str, &str, &str, &str, &[&str])] = &[
     ("action_119", "[119] Unidentified action", "F", "Action 119. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3004; independently editable.", &[]),
     ("action_120", "[120] Unidentified action", "Space", "Action 120. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3006; independently editable.", &[]),
     ("action_121", "[121] Unidentified action", "Backspace", "Action 121. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3005; independently editable.", &[]),
-    ("input_dynamic_scenario", "[122] Dynamic Scenario", "F", "Action 122. PC convention; not individually gameplay-verified.", &["action_122"]),
+    ("input_dynamic_scenario", "[122] Dynamic Scenario", "E", "Action 122. PC convention; not individually gameplay-verified.", &["action_122"]),
     ("action_123", "[123] Unidentified action", "Backspace", "Action 123. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3005; independently editable.", &[]),
     ("input_player_menu", "[124] Player Menu", "L", "Action 124. PC convention; not individually gameplay-verified.", &["action_124"]),
     ("action_125", "[125] Unidentified action", "V", "Action 125. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x300e; independently editable.", &[]),
@@ -156,10 +156,10 @@ pub(crate) const CATALOG: &[(&str, &str, &str, &str, &[&str])] = &[
     ("input_context_a", "[147] Context A", "Space", "Action 147. PC convention; not individually gameplay-verified.", &["action_147"]),
     ("input_context_b", "[148] Context B", "B", "Action 148. PC convention; not individually gameplay-verified.", &["action_148"]),
     ("input_context_x", "[149] Context X", "R", "Action 149. PC convention; not individually gameplay-verified.", &["action_149"]),
-    ("input_context_y", "[150] Context Y", "F", "Action 150. PC convention; not individually gameplay-verified.", &["action_150"]),
+    ("input_context_y", "[150] Context Y", "E", "Action 150. PC convention; not individually gameplay-verified.", &["action_150"]),
     ("input_context_lt", "[151] Context Lt", "Mouse2", "Action 151. PC convention; not individually gameplay-verified.", &["action_151"]),
     ("input_context_rt", "[152] Context Rt", "Mouse1", "Action 152. PC convention; not individually gameplay-verified.", &["action_152"]),
-    ("input_context_action", "[153] Context Action", "F", "Action 153. PC convention; not individually gameplay-verified.", &["action_153"]),
+    ("input_context_action", "[153] Context Action", "E", "Action 153. PC convention; not individually gameplay-verified.", &["action_153"]),
     ("input_veh_move_lr", "[154] Veh Move Lr", "D, -A", "Action 154. PC convention; not individually gameplay-verified.", &["action_154"]),
     ("input_veh_move_ud", "[155] Veh Move Ud", "S, -W", "Action 155. PC convention; not individually gameplay-verified.", &["action_155"]),
     ("input_veh_move_up_only", "[156] Veh Move Up Only", "W", "Action 156. PC convention; not individually gameplay-verified.", &["action_156"]),
@@ -315,9 +315,9 @@ pub(crate) const CATALOG: &[(&str, &str, &str, &str, &[&str])] = &[
     ("action_306", "[306] Unidentified action", "S, -W", "Action 306. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3011; independently editable.", &[]),
     ("action_307", "[307] Unidentified action", "Mouse2", "Action 307. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3009; independently editable.", &[]),
     ("action_308", "[308] Unidentified action", "R", "Action 308. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3007; independently editable.", &[]),
-    ("input_melee_attack", "[309] Melee Attack", "B", "Action 309. PC convention; not individually gameplay-verified.", &["action_309"]),
-    ("input_melee_attack_light", "[310] Melee Attack Light", "B", "Action 310. PC convention; not individually gameplay-verified.", &["action_310"]),
-    ("input_melee_attack_heavy", "[311] Melee Attack Heavy", "B", "Action 311. PC convention; not individually gameplay-verified.", &["action_311"]),
+    ("input_melee_attack", "[309] Melee Attack", "R", "Action 309. PC convention; not individually gameplay-verified.", &["action_309"]),
+    ("input_melee_attack_light", "[310] Melee Attack Light", "R", "Action 310. PC convention; not individually gameplay-verified.", &["action_310"]),
+    ("input_melee_attack_heavy", "[311] Melee Attack Heavy", "O", "Action 311. PC convention; not individually gameplay-verified.", &["action_311"]),
     ("action_312", "[312] Unidentified action", "R", "Action 312. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3007; independently editable.", &[]),
     ("action_313", "[313] Unidentified action", "Mouse1", "Action 313. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x300c; independently editable.", &[]),
     ("action_314", "[314] Unidentified action", "Mouse1", "Action 314. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x300c; independently editable.", &[]),
@@ -866,6 +866,8 @@ pub(crate) const CATALOG: &[(&str, &str, &str, &str, &[&str])] = &[
     ("action_857", "[857] Unidentified action", "none", "Action 857. Enum boundary rejected by native action registration.", &[]),
 ];
 
+pub(crate) const VEHICLE_MENU_INDEX: usize = CATALOG.len();
+
 pub(crate) const EXTRA_CATALOG: &[(&str, &str)] = &[
     ("input_photo_mode", "F12"),
     ("action_hash_c294bf44", "Tab"),
@@ -876,6 +878,10 @@ pub(crate) const EXTRA_CATALOG: &[(&str, &str)] = &[
     ("action_hash_914f6edd", "Up, Num8"),
     ("action_hash_a5fb9dc0", "Left, Num4"),
 ];
+
+pub(crate) fn binding_default(index: usize) -> &'static str {
+    if index == VEHICLE_MENU_INDEX { "Left" } else { CATALOG[index].2 }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Source {
@@ -1460,9 +1466,10 @@ pub(super) fn direct_pad(keys: &[KeyState], buttons: u32, seat: crate::vehicle::
 }
 
 pub(crate) unsafe fn install(hash: &str, base: usize) -> Result<(), String> {
-    if mouse::controls_mode() != mouse::ControlsMode::Direct { return Ok(()); }
+    let mode = mouse::controls_mode();
+    if !matches!(mode, mouse::ControlsMode::Auto | mouse::ControlsMode::Direct) { return Ok(()); }
     if hash != "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93" {
-        return Err("direct action bindings are unsupported for this game build".into());
+        return if mode == mouse::ControlsMode::Auto { Ok(()) } else { Err("direct action bindings are unsupported for this game build".into()) };
     }
     mouse::validate_actions()?;
     // SAFETY: the original title hash identifies the read-only action table.
@@ -1472,6 +1479,7 @@ pub(crate) unsafe fn install(hash: &str, base: usize) -> Result<(), String> {
     // SAFETY: the helper checks the original call target before patching it.
     unsafe { larp_loader::callhook::redirect_call(base + UPDATE_CALL, base + UPDATE_TARGET, frame).map_err(|e| e.to_string())?; }
     BASE.store(base, Ordering::Release);
+    if mode == mouse::ControlsMode::Auto { mouse::enable_auto_direct(); }
     Ok(())
 }
 
@@ -1614,7 +1622,9 @@ fn update_with_scratch(scratch: &mut FrameScratch) {
             if map_events && (Some(hash) == hashes.get(517).copied() || Some(hash) == hashes.get(519).copied()) { continue; }
             if world_mouse && hashes.get(563..=581).is_some_and(|cursor| cursor.contains(&hash)) { continue; }
             let direct_look = crate::mousehook::active() && (Some(hash) == hashes.get(6).copied() || Some(hash) == hashes.get(7).copied());
-            let value = evaluate(binding, action_keys, buttons, if direct_look { 0.0 } else { dx }, if direct_look { 0.0 } else { dy }, wheel);
+            let mut value = evaluate(binding, action_keys, buttons, if direct_look { 0.0 } else { dx }, if direct_look { 0.0 } else { dy }, wheel);
+            if [309, 310].into_iter().any(|index| Some(hash) == hashes.get(index).copied())
+                && crate::vehicle::is_unarmed() == Some(true) && mouse::bound_vk_held(action_keys, buttons, 0x01) { value = 1.0; }
             if value != 0.0 { current.insert(hash, value); }
         }
     }

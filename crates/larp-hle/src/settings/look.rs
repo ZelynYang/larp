@@ -1991,7 +1991,7 @@ mod tests {
         v.lines = vec![Line::Scene(t("bindings.scene.onfoot").into()), Line::Heading(t("bindings.category.movement").into())];
         for r in super::super::bindings::ROWS.iter().filter(|r| r.scene == "bindings.scene.onfoot") {
             v.lines.push(Line::Binding {
-                label: t(r.label).into(), value: if capturing && r.double_tap { String::new() } else { r.display_with(|i| if r.double_tap { "K".into() } else { crate::modules::gameinput::actions::CATALOG[i].2.into() }) },
+                label: t(r.label).into(), value: if capturing && r.double_tap { String::new() } else { r.display_with(|i| if r.double_tap { "K".into() } else { crate::modules::gameinput::actions::binding_default(i).into() }) },
                 changed: r.double_tap, button: 0, capturing: capturing && r.double_tap,
             });
         }

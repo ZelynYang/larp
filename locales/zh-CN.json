@@ -68,6 +68,8 @@
       "bindings.action.holster": "收起武器",
       "bindings.action.cover": "进入掩体",
       "bindings.action.melee": "近战攻击",
+      "bindings.action.melee_heavy": "近战重击",
+      "bindings.action.vehicle_menu": "载具菜单",
       "bindings.action.block": "近战格挡",
       "bindings.action.accelerate": "加速",
       "bindings.action.brake": "刹车／倒车",

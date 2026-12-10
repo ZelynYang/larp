@@ -425,7 +425,7 @@ unsafe extern "C" fn map_bind_entered(regs: *mut Regs) {
 }
 
 fn direct_mode() -> bool {
-    crate::modules::gameinput::mouse::controls_mode() == crate::modules::gameinput::mouse::ControlsMode::Direct
+    crate::modules::gameinput::mouse::direct_actions_active()
 }
 
 unsafe extern "C" fn map_unbind_or_dtor_entered(regs: *mut Regs) {

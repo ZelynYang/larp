@@ -54,6 +54,31 @@ pub fn controls_mode() -> ControlsMode {
     })
 }
 
+static AUTO_DIRECT_SUPPORTED: AtomicBool = AtomicBool::new(false);
+
+pub fn direct_actions_active() -> bool {
+    direct_actions_for(controls_mode(), AUTO_DIRECT_SUPPORTED.load(Ordering::Acquire))
+}
+
+fn direct_actions_for(mode: ControlsMode, supported: bool) -> bool {
+    match mode {
+        ControlsMode::Direct => true,
+        ControlsMode::Auto => supported,
+        _ => false,
+    }
+}
+
+#[test]
+fn auto_uses_direct_actions_only_for_supported_titles() {
+    assert!(direct_actions_for(ControlsMode::Auto, true));
+    assert!(!direct_actions_for(ControlsMode::Auto, false));
+    assert!(direct_actions_for(ControlsMode::Direct, false));
+    assert!(!direct_actions_for(ControlsMode::Mnk, true));
+    assert!(!direct_actions_for(ControlsMode::Pad, true));
+}
+
+pub(super) fn enable_auto_direct() { AUTO_DIRECT_SUPPORTED.store(true, Ordering::Release); }
+
 pub fn mnk_enabled() -> bool {
     if controls_mode() == ControlsMode::Pad {
         return false;
@@ -1422,7 +1447,7 @@ pub(super) fn wheel_pad_motion(active: bool) -> (f32, f32, i32) {
 }
 
 fn note_direct_press(button: u32) {
-    if controls_mode() == ControlsMode::Direct {
+    if direct_actions_active() {
         ACTION_PRESSED.fetch_or(button, Ordering::Relaxed);
         TRIGGER_PRESSED.fetch_or(button, Ordering::Relaxed);
     }
@@ -1610,7 +1635,7 @@ pub(crate) fn clear_control(control_key: &str) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn action_binding(index: usize) -> String {
-    let (key, _, default, _, aliases) = super::actions::CATALOG[index];
+    let (key, default, aliases) = if index == super::actions::VEHICLE_MENU_INDEX { ("input_veh_open_vehicle_menu", "Left", &[][..]) } else { let (key, _, default, _, aliases) = super::actions::CATALOG[index]; (key, default, aliases) };
     let guard = store().lock().unwrap_or_else(|e| e.into_inner());
     guard.entries.get(key).or_else(|| aliases.iter().find_map(|alias| guard.entries.get(*alias)))
         .cloned().unwrap_or_else(|| default.to_owned())
@@ -1618,7 +1643,7 @@ pub(crate) fn action_binding(index: usize) -> String {
 
 pub(crate) fn set_action_values(values: &[(usize, String)]) -> Result<PathBuf, String> {
     for (index, value) in values {
-        if *index >= super::actions::CATALOG.len() { return Err(format!("unknown action: {index}")); }
+        if *index > super::actions::VEHICLE_MENU_INDEX { return Err(format!("unknown action: {index}")); }
         super::actions::parse_sources(value)?;
     }
     mutate_and_save(|s| edit_action_values(&mut s.entries, &mut s.raw_text, values))
@@ -1626,7 +1651,7 @@ pub(crate) fn set_action_values(values: &[(usize, String)]) -> Result<PathBuf, S
 
 fn edit_action_values(entries: &mut HashMap<String, String>, text: &mut String, values: &[(usize, String)]) {
     for (index, value) in values {
-        let (key, _, _, _, aliases) = super::actions::CATALOG[*index];
+        let (key, aliases) = if *index == super::actions::VEHICLE_MENU_INDEX { ("input_veh_open_vehicle_menu", &[][..]) } else { let (key, _, _, _, aliases) = super::actions::CATALOG[*index]; (key, aliases) };
         for alias in aliases { entries.remove(*alias); }
         entries.insert(key.to_owned(), value.clone());
         *text = upsert_ini_key(text, key, aliases, value);
@@ -2454,7 +2479,7 @@ fn os_clip_center(hwnd: windows_sys::Win32::Foundation::HWND) {
 fn accumulate_mouse_motion(dx: i32, dy: i32) {
     RAW_DX.fetch_add(dx, Ordering::Relaxed);
     RAW_DY.fetch_add(dy, Ordering::Relaxed);
-    if controls_mode() == ControlsMode::Direct {
+    if direct_actions_active() {
         WHEEL_PAD_DX.fetch_add(dx, Ordering::Relaxed);
         WHEEL_PAD_DY.fetch_add(dy, Ordering::Relaxed);
     }
@@ -2868,7 +2893,7 @@ pub fn handle_window_message(
         }
         if route.to_map && owns_window_focus(capture_hwnd(), raw_input_hwnd(), target) {
             crate::mapmouse::on_message(hwnd, message, wparam, lparam);
-            return controls_mode() == ControlsMode::Direct;
+            return direct_actions_active();
         }
     } else if (MAP_RELEASED.load(Ordering::Relaxed)
         || MENU_CAPTURE.load(Ordering::Relaxed) == MENU_CAP_OPEN)
@@ -2902,7 +2927,7 @@ pub fn handle_window_message(
             false
         }
         wm::WM_SETFOCUS => {
-            if controls_mode() == ControlsMode::Direct { super::actions::reset_gestures(); }
+            if direct_actions_active() { super::actions::reset_gestures(); }
             if target != 0 {
                 let _ = register_raw_mouse_for(target);
             }
@@ -2913,7 +2938,7 @@ pub fn handle_window_message(
         }
         wm::WM_KILLFOCUS => {
             if owns_window_focus(capture_hwnd(), raw_input_hwnd(), target) {
-                if controls_mode() == ControlsMode::Direct { super::actions::reset_gestures(); }
+                if direct_actions_active() { super::actions::reset_gestures(); }
                 MAP_RELEASED.store(false, Ordering::Relaxed);
                 MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
                 crate::mapmouse::on_focus_lost();
@@ -2924,7 +2949,7 @@ pub fn handle_window_message(
         wm::WM_ACTIVATE => {
             if (wparam & 0xFFFF) == 0 {
                 if owns_window_focus(capture_hwnd(), raw_input_hwnd(), target) {
-                    if controls_mode() == ControlsMode::Direct { super::actions::reset_gestures(); }
+                    if direct_actions_active() { super::actions::reset_gestures(); }
                     MAP_RELEASED.store(false, Ordering::Relaxed);
                     MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
                     crate::mapmouse::on_focus_lost();
@@ -2948,7 +2973,7 @@ pub fn handle_window_message(
                 cleared_raw_target || owns_window_focus(0, raw_input_hwnd(), target)
             };
             if target != 0 && owns_focus {
-                if controls_mode() == ControlsMode::Direct { super::actions::reset_gestures(); }
+                if direct_actions_active() { super::actions::reset_gestures(); }
                 MAP_RELEASED.store(false, Ordering::Relaxed);
                 MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
                 crate::mapmouse::on_focus_lost();
@@ -3062,7 +3087,7 @@ pub fn handle_window_message(
                     i32::from(delta)
                 };
                 WHEEL_ACCUM.fetch_add(signed, Ordering::Relaxed);
-                if controls_mode() == ControlsMode::Direct { WHEEL_PAD_SCROLL.fetch_add(signed, Ordering::Relaxed); }
+                if direct_actions_active() { WHEEL_PAD_SCROLL.fetch_add(signed, Ordering::Relaxed); }
             }
             false
         }

@@ -65,6 +65,8 @@
         "bindings.action.holster": "Holster weapon",
         "bindings.action.cover": "Take cover",
         "bindings.action.melee": "Melee attack",
+        "bindings.action.melee_heavy": "Heavy melee attack",
+        "bindings.action.vehicle_menu": "Vehicle menu",
         "bindings.action.block": "Melee block",
         "bindings.action.accelerate": "Accelerate",
         "bindings.action.brake": "Brake / reverse",

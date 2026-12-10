@@ -40,6 +40,8 @@
         "bindings.action.map": "Otwórz mapę",
         "bindings.action.marker": "Dodaj / usuń znacznik",
         "bindings.action.melee": "Atak wręcz",
+        "bindings.action.melee_heavy": "Silny atak wręcz",
+        "bindings.action.vehicle_menu": "Menu pojazdu",
         "bindings.action.next_weapon": "Następna broń",
         "bindings.action.pause": "Menu pauzy",
         "bindings.action.phone": "Telefon",

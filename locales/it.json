@@ -41,6 +41,8 @@
         "bindings.action.map": "Apri mappa",
         "bindings.action.marker": "Aggiungi / rimuovi indicatore",
         "bindings.action.melee": "Attacco corpo a corpo",
+        "bindings.action.melee_heavy": "Attacco corpo a corpo pesante",
+        "bindings.action.vehicle_menu": "Menu veicolo",
         "bindings.action.next_weapon": "Arma successiva",
         "bindings.action.pause": "Menu di pausa",
         "bindings.action.phone": "Telefono",

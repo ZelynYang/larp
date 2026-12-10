@@ -41,6 +41,8 @@
       "bindings.action.map": "Haritayı aç",
       "bindings.action.marker": "İşaret ekle / kaldır",
       "bindings.action.melee": "Yakın dövüş saldırısı",
+      "bindings.action.melee_heavy": "Ağır yakın dövüş saldırısı",
+      "bindings.action.vehicle_menu": "Araç menüsü",
       "bindings.action.next_weapon": "Sonraki silah",
       "bindings.action.pause": "Duraklatma menüsü",
       "bindings.action.phone": "Telefon",

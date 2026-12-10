@@ -35,7 +35,8 @@ pub(super) const ROWS: &[Row] = &[
     Row { scene: "bindings.scene.combat", category: "bindings.category.weapons", label: "bindings.action.prev_weapon", actions: &[37], axis: None, double_tap: false },
     Row { scene: "bindings.scene.combat", category: "bindings.category.weapons", label: "bindings.action.holster", actions: &[72], axis: None, double_tap: false },
     Row { scene: "bindings.scene.combat", category: "bindings.category.defence", label: "bindings.action.cover", actions: &[86], axis: None, double_tap: false },
-    Row { scene: "bindings.scene.combat", category: "bindings.category.defence", label: "bindings.action.melee", actions: &[309, 310, 311], axis: None, double_tap: false },
+    Row { scene: "bindings.scene.combat", category: "bindings.category.defence", label: "bindings.action.melee", actions: &[309, 310], axis: None, double_tap: false },
+    Row { scene: "bindings.scene.combat", category: "bindings.category.defence", label: "bindings.action.melee_heavy", actions: &[311], axis: None, double_tap: false },
     Row { scene: "bindings.scene.combat", category: "bindings.category.defence", label: "bindings.action.block", actions: &[315], axis: None, double_tap: false },
     Row { scene: "bindings.scene.driving", category: "bindings.category.movement", label: "bindings.action.accelerate", actions: &[165, 156], axis: Some((155, -1.0)), double_tap: false },
     Row { scene: "bindings.scene.driving", category: "bindings.category.movement", label: "bindings.action.brake", actions: &[166, 157], axis: Some((155, 1.0)), double_tap: false },
@@ -43,9 +44,8 @@ pub(super) const ROWS: &[Row] = &[
     Row { scene: "bindings.scene.driving", category: "bindings.category.movement", label: "bindings.action.steer_right", actions: &[159], axis: Some((154, 1.0)), double_tap: false },
     Row { scene: "bindings.scene.driving", category: "bindings.category.movement", label: "bindings.action.handbrake", actions: &[170], axis: None, double_tap: false },
     Row { scene: "bindings.scene.driving", category: "bindings.category.equipment", label: "bindings.action.horn", actions: &[177], axis: None, double_tap: false },
+    Row { scene: "bindings.scene.driving", category: "bindings.category.equipment", label: "bindings.action.vehicle_menu", actions: &[actions::VEHICLE_MENU_INDEX], axis: None, double_tap: false },
     Row { scene: "bindings.scene.driving", category: "bindings.category.equipment", label: "bindings.action.lights", actions: &[851], axis: None, double_tap: false },
-    Row { scene: "bindings.scene.driving", category: "bindings.category.equipment", label: "bindings.action.radio_next", actions: &[173], axis: None, double_tap: false },
-    Row { scene: "bindings.scene.driving", category: "bindings.category.equipment", label: "bindings.action.radio_prev", actions: &[174], axis: None, double_tap: false },
     Row { scene: "bindings.scene.driving", category: "bindings.category.weapons", label: "bindings.action.vehicle_fire", actions: &[163, 187], axis: None, double_tap: false },
     Row { scene: "bindings.scene.driving", category: "bindings.category.weapons", label: "bindings.action.vehicle_aim", actions: &[162, 186], axis: None, double_tap: false },
     Row { scene: "bindings.scene.flight", category: "bindings.category.movement", label: "bindings.action.throttle_up", actions: &[178], axis: None, double_tap: false },
@@ -100,8 +100,8 @@ fn replace_axis(value: &str, sign: f32, replacement: &str) -> String {
 
 impl Row {
     pub fn changed_with(&self, get: impl Fn(usize) -> String) -> bool {
-        self.actions.iter().any(|&i| !same_binding(&get(i), actions::CATALOG[i].2))
-            || self.axis.is_some_and(|(i, sign)| !same_binding(&axis_part(&get(i), sign), &axis_part(actions::CATALOG[i].2, sign)))
+        self.actions.iter().any(|&i| !same_binding(&get(i), actions::binding_default(i)))
+            || self.axis.is_some_and(|(i, sign)| !same_binding(&axis_part(&get(i), sign), &axis_part(actions::binding_default(i), sign)))
     }
 
     pub fn changed(&self) -> bool { self.changed_with(mouse::action_binding) }
@@ -123,11 +123,11 @@ impl Row {
     pub fn display(&self) -> String { self.display_with(mouse::action_binding) }
 
     pub fn edits(&self, key: Option<&str>, get: impl Fn(usize) -> String) -> Vec<(usize, String)> {
-        let mut edits: Vec<_> = self.actions.iter().map(|&i| (i, key.unwrap_or(actions::CATALOG[i].2).to_owned())).collect();
+        let mut edits: Vec<_> = self.actions.iter().map(|&i| (i, key.unwrap_or(actions::binding_default(i)).to_owned())).collect();
         if let Some((i, sign)) = self.axis {
             let replacement = match key {
                 Some(key) => format!("{}{key}", if sign < 0.0 { "-" } else { "" }),
-                None => axis_part(actions::CATALOG[i].2, sign),
+                None => axis_part(actions::binding_default(i), sign),
             };
             edits.push((i, replace_axis(&get(i), sign, &replacement)));
         }
@@ -155,19 +155,35 @@ mod tests {
         let mut assigned = std::collections::BTreeSet::new();
         for row in ROWS {
             for i in row.actions.iter().copied().chain(row.axis.map(|(i, _)| i)) {
-                assert!(i < actions::CATALOG.len());
+                assert!(i <= actions::VEHICLE_MENU_INDEX);
             }
             for &i in row.actions { assert!(assigned.insert(i)); }
-            assert!(!row.changed_with(|i| actions::CATALOG[i].2.into()));
+            assert!(!row.changed_with(|i| actions::binding_default(i).into()));
         }
         let interact = ROWS.iter().find(|r| r.label == "bindings.action.interact").unwrap();
         assert!(interact.actions.contains(&122));
     }
 
     #[test]
+    fn melee_and_vehicle_menu_have_separate_editable_defaults() {
+        for (label, indices, key) in [
+            ("bindings.action.melee", & [309, 310][..], "R"),
+            ("bindings.action.melee_heavy", & [311][..], "O"),
+            ("bindings.action.vehicle_menu", & [actions::VEHICLE_MENU_INDEX][..], "Left"),
+        ] {
+            let row = ROWS.iter().find(|row| row.label == label).unwrap();
+            assert_eq!(row.actions, indices);
+            assert_eq!(row.display_with(|i| actions::binding_default(i).into()), key);
+            assert!(row.edits(Some("K"), |_| String::new()).iter().all(|(_, value)| value == "K"));
+        }
+        assert!(ROWS.iter().all(|row| !matches!(row.label, "bindings.action.radio_next" | "bindings.action.radio_prev")));
+        for index in [77, 101, 102, 122, 150, 153] { assert_eq!(actions::binding_default(index), "E"); }
+    }
+
+    #[test]
     fn directional_rebind_and_restore_preserve_the_other_axis_half() {
         let forward = ROWS.iter().find(|r| r.actions == [67]).unwrap();
-        let edits = forward.edits(Some("I"), |i| actions::CATALOG[i].2.into());
+        let edits = forward.edits(Some("I"), |i| actions::binding_default(i).into());
         assert_eq!(edits, vec![(67, "I".into()), (66, "S, -I".into())]);
         let restored = forward.edits(None, |i| if i == 66 { "K, -I".into() } else { "I".into() });
         assert_eq!(restored, vec![(67, "W".into()), (66, "K, -W".into())]);
@@ -202,7 +218,7 @@ mod tests {
 
     #[test]
     fn focus_scope_radio_and_flight_use_the_requested_defaults() {
-        let defaults = |i: usize| actions::CATALOG[i].2.to_owned();
+        let defaults = |i: usize| actions::binding_default(i).to_owned();
         let focus = ROWS.iter().find(|r| r.label == "bindings.action.focus").unwrap();
         assert_eq!(focus.actions, &[59, 374]);
         assert_eq!(focus.display_with(defaults), "Mouse3");

@@ -44,6 +44,8 @@
         "bindings.action.map": "Ouvrir la carte",
         "bindings.action.marker": "Ajouter / retirer un repère",
         "bindings.action.melee": "Attaque de mêlée",
+        "bindings.action.melee_heavy": "Attaque de mêlée lourde",
+        "bindings.action.vehicle_menu": "Menu du véhicule",
         "bindings.action.next_weapon": "Arme suivante",
         "bindings.action.pause": "Menu pause",
         "bindings.action.phone": "Téléphone",

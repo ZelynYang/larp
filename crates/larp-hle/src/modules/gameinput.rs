@@ -40,7 +40,7 @@ mod stats;
 pub unsafe fn install_actions(hash: &str, base: usize) -> Result<(), String> {
     // SAFETY: startup supplies the mapped title image and its original hash.
     unsafe { actions::install(hash, base)?; }
-    if mouse::controls_mode() == mouse::ControlsMode::Direct {
+    if mouse::direct_actions_active() {
         // SAFETY: the direct-action installer accepted the identified image before title startup.
         unsafe { connection::install(base)?; }
     }
@@ -54,11 +54,11 @@ pub(crate) fn map_mouse_input(vk: Option<u8>, wheel: i32, norm: [f32; 2]) {
 }
 
 pub(crate) fn relative_look_counts(dx: f32, dy: f32) -> [f32; 2] {
-    if mouse::controls_mode() == mouse::ControlsMode::Direct { actions::camera_motion(dx, dy) } else { [dx, dy] }
+    if mouse::direct_actions_active() { actions::camera_motion(dx, dy) } else { [dx, dy] }
 }
 
 pub fn keyboard_prompts_active() -> bool {
-    mouse::controls_mode() == mouse::ControlsMode::Direct && mouse::mnk_enabled()
+    mouse::direct_actions_active() && mouse::mnk_enabled()
         && action_keyboard_prompt_device(last_input())
 }
 
@@ -1157,7 +1157,7 @@ impl State {
             // must not all become one turn of the camera on hand-off.
             mouse::discard_motion();
         }
-        let direct = mouse::controls_mode() == mouse::ControlsMode::Direct;
+        let direct = mouse::direct_actions_active();
         if direct { actions::publish(&keys, mapped && mouse::mnk_enabled()); }
         let typed = if mapped && direct {
             let buttons = mouse::action_buttons();

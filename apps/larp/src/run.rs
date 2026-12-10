@@ -189,7 +189,7 @@ pub fn run(
             if styles.contains(&Style::KeyCaps)
                 && larp_hle::modules::gameinput::mouse::mnk_enabled()
             {
-                if larp_hle::modules::gameinput::mouse::controls_mode() == larp_hle::modules::gameinput::mouse::ControlsMode::Direct {
+                if larp_hle::modules::gameinput::mouse::direct_actions_active() {
                     larp_game::prompts::use_action_keys(
                         larp_hle::modules::gameinput::action_prompt_bindings(),
                         larp_hle::modules::gameinput::keyboard_prompts_active,
