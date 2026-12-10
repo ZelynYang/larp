@@ -135,6 +135,15 @@ fn draw(movie: &[u8], glyph: &dyn Fn(char) -> Option<Glyph>) -> Result<(Vec<u8>,
     let mut symbols = Vec::new();
     let mut drawn = HashSet::new();
     for (parameter, text) in labels {
+        if parameter == 0x20 {
+            let shapes = vec![
+                gfx::shape(0, WHITE, &[cap()]).ok_or(Refusal::Unreadable)?,
+                gfx::shape(0, BLACK, &[super::space_symbol()]).ok_or(Refusal::Unreadable)?,
+            ];
+            symbols.push((format!("{prefix}{}", FIRST_ICON + parameter), shapes));
+            drawn.insert(parameter);
+            continue;
+        }
         if let Some(shapes) = mouse_shapes(parameter) {
             symbols.push((format!("{prefix}{}", FIRST_ICON + parameter), shapes));
             drawn.insert(parameter);
@@ -421,6 +430,17 @@ mod tests {
     use super::*;
     use super::super::{fixtures::{icon_movie, known_icons}, Glyph};
     use larp_formats::gfx::{Contour, Edge};
+
+    #[test]
+    fn space_icon_is_drawn_without_font_glyphs() {
+        let original = icon_movie(&known_icons());
+        let (movie, drawn) = draw(&original, &|c| if c == '-' { square(c) } else { None }).unwrap();
+        assert!(drawn.contains(&0x20));
+        let movie = gfx::Movie::parse(&movie).unwrap();
+        let (id, _) = movie.classes().unwrap().into_iter().find(|(_, name)| icon_number(name) == Some(FIRST_ICON + 0x20)).unwrap();
+        let sprite = movie.sprites().unwrap().into_iter().find(|sprite| sprite.id == id).unwrap();
+        assert_eq!(sprite.placements.len(), 2);
+    }
 
     #[test]
     fn mouse_buttons_and_wheels_use_vector_shapes() {

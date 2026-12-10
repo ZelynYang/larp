@@ -563,6 +563,17 @@ fn read_icons(movie: &[u8]) -> Result<Icons<'_>, Refusal> {
     Ok(Icons { movie, icons })
 }
 
+fn space_symbol() -> Contour {
+    let p = |x, y| Point { x: x * 40 + 160, y: y * 40 + 160 };
+    Contour { start: p(4, 9), edges: vec![
+        Edge::Line(p(4, 13)), Edge::Line(p(20, 13)), Edge::Line(p(20, 9)),
+        Edge::Line(p(22, 9)), Edge::Line(p(22, 14)),
+        Edge::Curve { control: p(22, 15), to: p(21, 15) },
+        Edge::Line(p(3, 15)), Edge::Curve { control: p(2, 15), to: p(2, 14) },
+        Edge::Line(p(2, 9)), Edge::Line(p(4, 9)),
+    ] }
+}
+
 /// `movie` with each known icon drawn as a key cap, labelled with `glyph`'s
 /// outlines.
 #[cfg_attr(
@@ -599,7 +610,8 @@ pub(crate) fn key_caps(
         let Some(keys) = controls(*number).and_then(input_labels) else {
             continue;
         };
-        let Some(label) = label(&keys, &glyphs).and_then(|label| gfx::shape(*front, BLACK, &label))
+        let contours = if keys.as_slice() == ["Space"] { Some(vec![space_symbol()]) } else { label(&keys, &glyphs) };
+        let Some(label) = contours.and_then(|label| gfx::shape(*front, BLACK, &label))
         else {
             continue;
         };
