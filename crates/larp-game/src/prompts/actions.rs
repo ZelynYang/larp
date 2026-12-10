@@ -418,9 +418,8 @@ mod tests {
         let (redrawn, supported) = draw(&original, &square).unwrap();
         let movie = gfx::Movie::parse(&redrawn).unwrap();
         for parameter in [MOVE_CLUSTER, LOOK_CLUSTER, UP_DOWN_ICON] {
-            let name = format!("icon_{}", FIRST_ICON + parameter);
             assert!(supported.contains(&parameter));
-            assert!(movie.classes().unwrap().iter().any(|(_, n)| *n == name.as_bytes()));
+            assert!(movie.classes().unwrap().iter().any(|(_, n)| icon_number(n) == Some(FIRST_ICON + parameter)));
         }
     }
 
@@ -477,10 +476,20 @@ mod tests {
         let new = gfx::Movie::parse(&redrawn).unwrap();
         for (id, name) in old.classes().unwrap() { assert!(new.classes().unwrap().contains(&(id, name))); }
         for id in old.shape_counts().keys() { assert_eq!(old.shape_look(*id), new.shape_look(*id)); }
-        let name = format!("icon_{}", FIRST_ICON + u32::from(b'F'));
-        assert!(new.classes().unwrap().iter().any(|(_, n)| *n == name.as_bytes()));
+        assert!(new.classes().unwrap().iter().any(|(_, n)| icon_number(n) == Some(FIRST_ICON + u32::from(b'F'))));
         assert!(supported.contains(&0x1001));
         assert!(supported.contains(&0x1008));
+    }
+
+    #[test]
+    fn action_symbols_survive_combining_controller_and_keyboard_looks() {
+        let original = icon_movie(&known_icons());
+        let (keys, _) = draw(&original, &square).unwrap();
+        let (combined, _) = super::super::with_alternates(&keys, &[(None, &original), (Some(super::super::Style::KeyCaps), &keys)]).unwrap();
+        let movie = gfx::Movie::parse(&combined).unwrap();
+        for parameter in [u32::from(b'F'), 0x1000, MOVE_CLUSTER, LOOK_CLUSTER, UP_DOWN_ICON] {
+            assert!(movie.classes().unwrap().iter().any(|(_, name)| icon_number(name) == Some(FIRST_ICON + parameter)));
+        }
     }
 
     #[test]
