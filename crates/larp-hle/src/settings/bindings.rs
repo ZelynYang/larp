@@ -10,7 +10,7 @@ pub(super) struct Row {
 }
 
 pub(super) const ROWS: &[Row] = &[
-    Row { scene: "bindings.scene.general", category: "bindings.category.interaction", label: "bindings.action.interact", actions: &[101, 102, 122, 150, 153], axis: None, double_tap: false },
+    Row { scene: "bindings.scene.general", category: "bindings.category.interaction", label: "bindings.action.interact", actions: &[101, 102, 122, 150, 153, 677], axis: None, double_tap: false },
     Row { scene: "bindings.scene.general", category: "bindings.category.interaction", label: "bindings.action.enter_exit", actions: &[50, 169], axis: None, double_tap: false },
     Row { scene: "bindings.scene.general", category: "bindings.category.interaction", label: "bindings.action.pickup", actions: &[77], axis: None, double_tap: false },
     Row { scene: "bindings.scene.general", category: "bindings.category.camera", label: "bindings.action.camera", actions: &[1], axis: None, double_tap: false },
@@ -162,6 +162,7 @@ mod tests {
         }
         let interact = ROWS.iter().find(|r| r.label == "bindings.action.interact").unwrap();
         assert!(interact.actions.contains(&122));
+        assert!(interact.actions.contains(&677));
     }
 
     #[test]
@@ -177,7 +178,7 @@ mod tests {
             assert!(row.edits(Some("K"), |_| String::new()).iter().all(|(_, value)| value == "K"));
         }
         assert!(ROWS.iter().all(|row| !matches!(row.label, "bindings.action.radio_next" | "bindings.action.radio_prev")));
-        for index in [77, 101, 102, 122, 150, 153] { assert_eq!(actions::binding_default(index), "E"); }
+        for index in [77, 101, 102, 122, 150, 153, 677] { assert_eq!(actions::binding_default(index), "E"); }
     }
 
     #[test]
@@ -194,7 +195,10 @@ mod tests {
     #[test]
     fn interaction_edits_all_context_actions_and_sprint_shows_double_tap() {
         let interact = ROWS.iter().find(|r| r.actions.contains(&122)).unwrap();
-        assert!(interact.edits(Some("E"), |_| "F".into()).iter().all(|(_, v)| v == "E"));
+        let edits = interact.edits(Some("F"), |_| "E".into());
+        assert!(edits.contains(&(677, "F".into())));
+        assert!(edits.iter().all(|(_, v)| v == "F"));
+        assert!(interact.edits(None, |_| "F".into()).contains(&(677, "E".into())));
         let sprint = ROWS.iter().find(|r| r.double_tap).unwrap();
         assert_eq!(sprint.display_with(|_| "Shift".into()), "Shift + Shift");
         assert_eq!(sprint.display_with(|_| "K".into()), "K + K");

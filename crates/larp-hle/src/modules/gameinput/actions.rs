@@ -683,7 +683,7 @@ pub(crate) const CATALOG: &[(&str, &str, &str, &str, &[&str])] = &[
     ("action_674", "[674] Unidentified action", "Esc", "Action 674. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x300f; independently editable.", &[]),
     ("input_pc_free_look", "[675] Pc Free Look", "Alt, Mouse3", "Action 675. PC convention; not individually gameplay-verified.", &["action_675"]),
     ("input_frontend_keymapping_cancel", "[676] Frontend Keymapping Cancel", "Backspace", "Action 676. PC convention; not individually gameplay-verified.", &["action_676"]),
-    ("action_677", "[677] Unidentified action", "F", "Action 677. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3004; independently editable.", &[]),
+    ("action_677", "[677] Unidentified action", "E", "Action 677. Used by a context interaction prompt; individual interactions need gameplay verification.", &[]),
     ("action_678", "[678] Unidentified action", "Space", "Action 678. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3006; independently editable.", &[]),
     ("action_679", "[679] Unidentified action", "R", "Action 679. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3007; independently editable.", &[]),
     ("action_680", "[680] Unidentified action", "F", "Action 680. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3004; independently editable.", &[]),
