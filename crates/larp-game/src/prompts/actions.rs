@@ -34,6 +34,7 @@ static DRAWN: OnceLock<HashSet<u32>> = OnceLock::new();
 static READY: AtomicBool = AtomicBool::new(false);
 static MINIGAME_TRIGGER: AtomicBool = AtomicBool::new(false);
 static RADAR_LOCATION: AtomicBool = AtomicBool::new(false);
+static VEHICLE_REGISTRATION: AtomicBool = AtomicBool::new(false);
 static PHONE_BUTTONS: RwLock<Option<[u32; 4]>> = RwLock::new(None);
 static PHOTO_BUTTONS: RwLock<Option<[u32; 8]>> = RwLock::new(None);
 static VEHICLE_AUDIO_ACTIONS: RwLock<Option<[u32; 6]>> = RwLock::new(None);
@@ -59,6 +60,8 @@ pub fn photo_button_actions(actions: Option<[u32; 8]>) {
 pub fn vehicle_audio_actions(actions: Option<[u32; 6]>) {
     *VEHICLE_AUDIO_ACTIONS.write().unwrap_or_else(|e| e.into_inner()) = actions;
 }
+
+pub fn vehicle_registration_prompt(active: bool) { VEHICLE_REGISTRATION.store(active, Ordering::Release); }
 
 pub fn radar_location_prompt(active: bool) { RADAR_LOCATION.store(active, Ordering::Release); }
 
@@ -265,6 +268,22 @@ fn vehicle_audio_keys(actions: [u32; 6], bindings: &HashMap<u32, Vec<u32>>, draw
     Some(icons)
 }
 
+pub(super) fn vehicle_registration_icons(original: &[u32]) -> Option<Vec<u32>> {
+    if !READY.load(Ordering::Acquire) || !VEHICLE_REGISTRATION.load(Ordering::Acquire) || !BINDINGS.get().is_some() { return None; }
+    vehicle_registration_selection(original)
+}
+
+fn vehicle_registration_selection(original: &[u32]) -> Option<Vec<u32>> {
+    let mut changed = false;
+    let result = original.iter().map(|&id| match id {
+        31 => { changed = true; 10000 },
+        34 => { changed = true; 10001 },
+        36 => { changed = true; 10002 },
+        _ => id,
+    }).collect();
+    changed.then_some(result)
+}
+
 pub(super) fn radar_location_original_icons(original: &[u32]) -> Option<Vec<u32>> {
     let bindings = BINDINGS.get()?;
     if !READY.load(Ordering::Acquire) || !(bindings.active)() || !RADAR_LOCATION.load(Ordering::Acquire) { return None; }
@@ -451,6 +470,12 @@ mod tests {
     }
 
     #[test]
+    fn vehicle_registration_icons_keep_controller_mappings() {
+        assert_eq!(vehicle_registration_selection(&[31, 34, 36, 30]), Some(vec![10000, 10001, 10002, 30]));
+        assert_eq!(vehicle_registration_selection(&[30]), None);
+    }
+
+    #[test]
     fn radar_location_icons_follow_view_and_stick_click() {
         let drawn = HashSet::from([MOUSE_LEFT, u32::from(b'M')]);
         assert_eq!(radar_location_selection(&[39, 25], &drawn), Some(vec![FIRST_ICON + u32::from(b'M'), FIRST_ICON + MOUSE_LEFT]));
@@ -571,7 +596,7 @@ mod tests {
         for parameter in [u32::from(b'F'), 0x1000, MOVE_CLUSTER, LOOK_CLUSTER, UP_DOWN_ICON] {
             assert!(movie.classes().unwrap().iter().any(|(_, name)| icon_number(name) == Some(FIRST_ICON + parameter)));
         }
-        for name in [super::super::TRIGGER_LOOK_PROBE, b"platform_xbsx.input_icons.Main_Button_5120"] {
+        for name in [super::super::TRIGGER_LOOK_PROBE, b"platform_xbsx.input_icons.Main_Button_5120", b"Main_Button_10000", b"Main_Button_10001", b"Main_Button_10002"] {
             assert!(combined.windows(name.len()).any(|window| window == name));
         }
     }

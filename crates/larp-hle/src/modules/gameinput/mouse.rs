@@ -1385,7 +1385,8 @@ pub(super) fn validate_actions() -> Result<(), String> {
             || name.starts_with("document_input_") || name.starts_with("document_action_")
             || name.starts_with("phone_input_") || name.starts_with("phone_action_")
             || name.starts_with("vehicle_audio_input_") || name.starts_with("vehicle_audio_action_")
-            || name.starts_with("radar_input_") || name.starts_with("radar_action_") {
+            || name.starts_with("radar_input_") || name.starts_with("radar_action_")
+            || name.starts_with("vehicle_registration_input_") || name.starts_with("vehicle_registration_action_") {
             super::actions::parse_sources(value).map_err(|e| format!("{name}: {e}"))?;
         }
     }

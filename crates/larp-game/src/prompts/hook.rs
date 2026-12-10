@@ -389,7 +389,13 @@ extern "system" fn resolve_input(this: *mut c_void, token: *const c_char, length
         usize::try_from(native.count).ok().filter(|&count| count <= native.ids.len())
             .and_then(|count| super::actions::radar_location_original_icons(&native.ids[..count]))
     } else { None };
-    let ids = if let Some(ids) = radar.or(resolved) { ids } else if original > 0 && !out.is_null() {
+    let vehicle_registration = if original > 0 && !out.is_null() {
+        // SAFETY: the original resolver initialised the record on success.
+        let native = unsafe { std::ptr::read_unaligned(out) };
+        usize::try_from(native.count).ok().filter(|&count| count <= native.ids.len())
+            .and_then(|count| super::actions::vehicle_registration_icons(&native.ids[..count]))
+    } else { None };
+    let ids = if let Some(ids) = vehicle_registration.or(radar).or(resolved) { ids } else if original > 0 && !out.is_null() {
         // SAFETY: the original resolver has initialised this output when it returned an icon.
         let native = unsafe { std::ptr::read_unaligned(out) };
         if let Ok(count) = usize::try_from(native.count) && count <= native.ids.len() {

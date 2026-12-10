@@ -19,7 +19,7 @@ pub mod hook;
 mod playstation;
 mod actions;
 
-pub use actions::{radar_location_prompt, minigame_trigger_prompt, phone_button_actions, photo_button_actions, update_action_keys, use_action_keys, vehicle_audio_actions};
+pub use actions::{vehicle_registration_prompt, radar_location_prompt, minigame_trigger_prompt, phone_button_actions, photo_button_actions, update_action_keys, use_action_keys, vehicle_audio_actions};
 
 /// What the icon movie's button pictures become.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -887,7 +887,7 @@ pub(crate) fn with_alternates(
     let mouse = icon_class(b"platform_xbsx", actions::FIRST_ICON + actions::MOUSE_LEFT);
     let mouse_available = movie.classes().ok_or(Refusal::Unreadable)?.iter().any(|(_, name)| *name == mouse)
         && exported.iter().any(|look| look.style == Some(Style::KeyCaps) && look.numbers & (1 << 37) != 0);
-    let live: Vec<(u32, [Vec<u8>; 3])> = (0..u64::BITS)
+    let mut live: Vec<(u32, [Vec<u8>; 3])> = (0..u64::BITS)
         .filter(|number| any & (1 << number) != 0)
         .map(|number| {
             let first = exported
@@ -905,7 +905,7 @@ pub(crate) fn with_alternates(
             (number, classes)
         })
         .collect();
-    let aliases: Vec<(u32, Vec<u8>)> = if link_originals {
+    let mut aliases: Vec<(u32, Vec<u8>)> = if link_originals {
         movie
             .classes()
             .ok_or(Refusal::Unreadable)?
@@ -921,6 +921,17 @@ pub(crate) fn with_alternates(
     } else {
         Vec::new()
     };
+    for (number, native, key) in [(10000, 31, 0x08), (10001, 34, u32::from(b'Q')), (10002, 36, u32::from(b'E'))] {
+        let key_class = icon_class(b"platform_xbsx", actions::FIRST_ICON + key);
+        let has_key = movie.classes().ok_or(Refusal::Unreadable)?.iter().any(|(_, name)| *name == key_class);
+        if !has_key || any & (1 << native) == 0 { continue; }
+        let native_class = |style| {
+            let present = exported.iter().any(|look| look.style == style && look.numbers & (1 << native) != 0);
+            icon_class(alternate_platform(if present { style } else { None }), native)
+        };
+        live.push((number, [native_class(None), key_class, native_class(Some(Style::PlayStation))]));
+        aliases.push((number, icon_class(b"platform_xbsx", number)));
+    }
     live_classes(&mut abc, &live, &aliases).ok_or(Refusal::Unreadable)?;
     let abc = abc.do_abc().ok_or(Refusal::Unreadable)?;
     let names: Vec<&[u8]> = aliases.iter().map(|(_, name)| name.as_slice()).collect();

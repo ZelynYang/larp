@@ -1094,7 +1094,7 @@ const CONTEXT_USER: usize = 0x0ab7_a315;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
-enum Scene { #[default] Normal, Photo, Document, Phone, VehicleAudio, PhotoDialog, FrontendDialog, Radar }
+enum Scene { #[default] Normal, Photo, Document, Phone, VehicleAudio, PhotoDialog, FrontendDialog, Radar, VehicleRegistration }
 
 static CURRENT_SCENE: AtomicU8 = AtomicU8::new(Scene::Normal as u8);
 static PUZZLE_MODE: AtomicU8 = AtomicU8::new(0);
@@ -1175,6 +1175,8 @@ fn scene_from_contexts(contexts: &[u32]) -> Scene {
     else if contexts.contains(&name_hash("DocumentMenus")) { Scene::Document }
     else if contexts.iter().any(|h| [0x908c_e3b8, 0xeac5_f72d, 0x8887_6a14, 0x3086_6295, 0x7f93_b6f9].contains(h)) { Scene::Phone }
     else if contexts.contains(&name_hash("InVehicle")) && contexts.contains(&0x2fa3_a5a7) { Scene::VehicleAudio }
+    else if contexts.contains(&name_hash("InVehicle")) && contexts.contains(&0xed4a_bc4c)
+        && !contexts.contains(&0x4418_df2d) && !contexts.contains(&0xd60d_9673) { Scene::VehicleRegistration }
     else if contexts.contains(&0x3053_af51) { Scene::Radar }
     else { Scene::Normal }
 }
@@ -1182,6 +1184,7 @@ fn scene_from_contexts(contexts: &[u32]) -> Scene {
 fn scene_bindings(scene: Scene, base: &[Binding], hashes: &[u32], custom: &HashMap<String, String>) -> Vec<Binding> {
     let overrides: &[(usize, &str)] = match scene {
         Scene::Normal => &[],
+        Scene::VehicleRegistration => &[(426, "Backspace"), (433, "Q"), (434, "E")],
         Scene::Radar => &[(1, "C"), (362, "M"), (524, "Mouse1"), (854, "Q"), (855, "none")],
         Scene::Photo => &[(6, "L, -J"), (7, "K, -I"), (65, "D, -A"), (66, "S, -W"), (423, "S, -W"), (424, "D, -A"),
             (433, "PageUp"), (434, "PageDown"), (435, "Q"), (436, "E"),
@@ -1197,7 +1200,7 @@ fn scene_bindings(scene: Scene, base: &[Binding], hashes: &[u32], custom: &HashM
     for &(index, value) in overrides {
         let Some(target) = hashes.get(index) else { continue };
         if let Some(binding) = result.iter_mut().find(|binding| resolved_hash(&binding.name, hashes) == Some(*target)) {
-            let prefix = match scene { Scene::Photo => "photo", Scene::PhotoDialog => "photo_dialog", Scene::FrontendDialog => "frontend_dialog", Scene::Document => "document", Scene::Phone => "phone", Scene::VehicleAudio => "vehicle_audio", Scene::Radar => "radar", Scene::Normal => unreachable!() };
+            let prefix = match scene { Scene::Photo => "photo", Scene::PhotoDialog => "photo_dialog", Scene::FrontendDialog => "frontend_dialog", Scene::Document => "document", Scene::Phone => "phone", Scene::VehicleAudio => "vehicle_audio", Scene::Radar => "radar", Scene::VehicleRegistration => "vehicle_registration", Scene::Normal => unreachable!() };
             let named = format!("{prefix}_{}", CATALOG[index].0);
             let numeric = format!("{prefix}_action_{index}");
             let value = custom.get(&named).or_else(|| custom.get(&numeric)).map_or(value, String::as_str);
@@ -1688,6 +1691,7 @@ fn update_with_scratch(scratch: &mut FrameScratch) {
     set_puzzle_mode(puzzle, if puzzle == mouse::PuzzleMode::None { 0 } else { candidate_context });
     CURRENT_SCENE.store(scene as u8, Ordering::Release);
     larp_game::prompts::radar_location_prompt(scene == Scene::Radar && enabled);
+    larp_game::prompts::vehicle_registration_prompt(scene == Scene::VehicleRegistration && enabled);
     let (bindings, _) = effective_bindings(scene, Arc::clone(&base_bindings), hashes);
     larp_game::prompts::minigame_trigger_prompt(minigame_mouse_trigger(&bindings, hashes, puzzle));
     let publication = match PROMPT_PUBLICATION.try_lock() {
@@ -1837,6 +1841,29 @@ mod tests {
         ] {
             assert_eq!((CATALOG[index].0, CATALOG[index].2), (name, value));
         }
+    }
+
+    #[test]
+    fn vehicle_registration_cancel_uses_backspace_without_changing_other_menus() {
+        let hashes: Vec<u32> = (0..ACTION_COUNT as u32).collect();
+        let base: Vec<Binding> = [(426, "Esc"), (433, "PageUp, Q"), (434, "E, PageDown")]
+            .into_iter().map(|(index, source)| Binding { name: format!("action_{index}"), sources: parse_sources(source).unwrap() }).collect();
+        let contexts = [name_hash("InVehicle"), 0x4d7a_068e, 0xed4a_bc4c];
+        assert_eq!(scene_from_contexts(&contexts), Scene::VehicleRegistration);
+        assert_eq!(scene_from_contexts(&[name_hash("InVehicle"), 0xed4a_bc4c]), Scene::VehicleRegistration);
+        for context in [0x7b1e_4af5, 0x45ea_eb29, 0x4d7a_068e] {
+            assert_eq!(scene_from_contexts(&[name_hash("InVehicle"), context]), Scene::Normal);
+        }
+        assert_eq!(scene_from_contexts(&[name_hash("InVehicle"), 0x4d7a_068e, 0xed4a_bc4c, 0x4418_df2d]), Scene::Normal);
+        let bindings = scene_bindings(Scene::VehicleRegistration, &base, &hashes, &HashMap::new());
+        assert_eq!(target_binding(&bindings, &hashes, 426).unwrap().sources, parse_sources("Backspace").unwrap());
+        assert_eq!(binding_prompts(&bindings, &hashes).into_iter().find(|(hash, _)| *hash == 426).unwrap().1, [0x08]);
+        assert_eq!(target_binding(&bindings, &hashes, 433).unwrap().sources, parse_sources("Q").unwrap());
+        assert_eq!(target_binding(&bindings, &hashes, 434).unwrap().sources, parse_sources("E").unwrap());
+        let prompts: BTreeMap<_, _> = binding_prompts(&bindings, &hashes).into_iter().collect();
+        assert_eq!(prompts.get(&433), Some(&vec![u32::from(b'Q')]));
+        assert_eq!(prompts.get(&434), Some(&vec![u32::from(b'E')]));
+        assert_eq!(scene_bindings(Scene::Normal, &base, &hashes, &HashMap::new()), base);
     }
 
     #[test]
