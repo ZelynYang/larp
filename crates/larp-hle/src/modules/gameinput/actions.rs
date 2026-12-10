@@ -1393,6 +1393,8 @@ fn flight_pad(bindings: &[Binding], hashes: &[u32], keys: &[KeyState], buttons: 
     pad
 }
 
+const FLIGHT_NATIVE_ACTIONS: &[usize] = &[178, 179, 182, 183, 218, 219, 220, 224, 225, 226, 227, 228, 229, 230];
+
 fn native_wheel(bindings: &[Binding], hashes: &[u32], keys: &[KeyState], buttons: u32) -> bool {
     [74, 560].into_iter().any(|index| binding_value(bindings, hashes, index, keys, buttons) > 0.0)
         || named_value(bindings, "action_hash_c294bf44", keys, buttons) > 0.0
@@ -1608,7 +1610,7 @@ fn update_with_scratch(scratch: &mut FrameScratch) {
             if [25, 74, 560].into_iter().any(|index| Some(hash) == hashes.get(index).copied()) { continue; }
             if wheel_active && [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 36, 37].into_iter().any(|index| Some(hash) == hashes.get(index).copied()) { continue; }
             if seat == crate::vehicle::Seat::AircraftPilot
-                && [178, 179, 182, 183, 218, 219, 220, 224, 225, 226, 230].into_iter().any(|index| Some(hash) == hashes.get(index).copied()) { continue; }
+                && FLIGHT_NATIVE_ACTIONS.iter().any(|&index| Some(hash) == hashes.get(index).copied()) { continue; }
             if map_events && (Some(hash) == hashes.get(517).copied() || Some(hash) == hashes.get(519).copied()) { continue; }
             if world_mouse && hashes.get(563..=581).is_some_and(|cursor| cursor.contains(&hash)) { continue; }
             let direct_look = crate::mousehook::active() && (Some(hash) == hashes.get(6).copied() || Some(hash) == hashes.get(7).copied());
@@ -1869,6 +1871,23 @@ mod tests {
         assert_eq!((pad.left_x, pad.left_y), (1.0, -1.0));
         assert_eq!(pad.buttons & (B | RIGHT_SHOULDER), B | RIGHT_SHOULDER);
         assert_eq!(flight_pad(&bindings, &hashes, &[], 0), PadState::default());
+    }
+
+    #[test]
+    fn aircraft_throttle_does_not_write_unidentified_pitch_actions() {
+        let hashes: Vec<u32> = (0..ACTION_COUNT as u32).collect();
+        let bindings: Vec<_> = [178, 179, 227, 228, 229].into_iter().map(|index| Binding {
+            name: format!("action_{index}"), sources: parse_sources(CATALOG[index].2).unwrap(),
+        }).collect();
+        let w = KeyState { virtual_key: b'W', ..KeyState::default() };
+        let pad = flight_pad(&bindings, &hashes, &[w], 0);
+        assert_eq!(pad.right_trigger, 1.0);
+        assert_eq!((pad.left_x, pad.left_y, pad.right_x, pad.right_y), (0.0, 0.0, 0.0, 0.0));
+        for index in [227, 228, 229] {
+            assert_ne!(binding_value(&bindings, &hashes, index, &[w], 0), 0.0);
+            assert!(FLIGHT_NATIVE_ACTIONS.contains(&index));
+        }
+        assert!(!FLIGHT_NATIVE_ACTIONS.contains(&66));
     }
 
     #[test]
