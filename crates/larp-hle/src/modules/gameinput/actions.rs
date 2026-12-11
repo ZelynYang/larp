@@ -1533,7 +1533,12 @@ fn flight_pad(bindings: &[Binding], hashes: &[u32], keys: &[KeyState], buttons: 
     pad
 }
 
-const FLIGHT_NATIVE_ACTIONS: &[usize] = &[178, 179, 182, 183, 218, 219, 220, 224, 225, 226, 227, 228, 229, 230];
+const FLIGHT_NATIVE_ACTIONS: &[usize] = &[178, 179, 182, 183, 218, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230];
+
+fn flight_action_uses_pad(seat: crate::vehicle::Seat, hash: u32, hashes: &[u32]) -> bool {
+    seat == crate::vehicle::Seat::AircraftPilot
+        && FLIGHT_NATIVE_ACTIONS.iter().any(|&index| Some(hash) == hashes.get(index).copied())
+}
 
 fn native_wheel(bindings: &[Binding], hashes: &[u32], keys: &[KeyState], buttons: u32) -> bool {
     [74, 560].into_iter().any(|index| binding_value(bindings, hashes, index, keys, buttons) > 0.0)
@@ -1777,8 +1782,7 @@ fn update_with_scratch(scratch: &mut FrameScratch) {
                 .into_iter().any(|index| Some(hash) == hashes.get(index).copied()) { continue; }
             if [25, 74, 560].into_iter().any(|index| Some(hash) == hashes.get(index).copied()) { continue; }
             if wheel_active && [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 36, 37].into_iter().any(|index| Some(hash) == hashes.get(index).copied()) { continue; }
-            if seat == crate::vehicle::Seat::AircraftPilot
-                && FLIGHT_NATIVE_ACTIONS.iter().any(|&index| Some(hash) == hashes.get(index).copied()) { continue; }
+            if flight_action_uses_pad(seat, hash, hashes) { continue; }
             if map_events && (Some(hash) == hashes.get(517).copied() || Some(hash) == hashes.get(519).copied()) { continue; }
             if world_mouse && scene != Scene::Radar && hashes.get(563..=581).is_some_and(|cursor| cursor.contains(&hash)) { continue; }
             let direct_look = crate::mousehook::active() && (Some(hash) == hashes.get(6).copied() || Some(hash) == hashes.get(7).copied());
@@ -2160,6 +2164,36 @@ mod tests {
             assert!(FLIGHT_NATIVE_ACTIONS.contains(&index));
         }
         assert!(!FLIGHT_NATIVE_ACTIONS.contains(&66));
+    }
+
+    #[test]
+    fn aircraft_yaw_does_not_write_unidentified_roll_axes() {
+        use crate::vehicle::Seat;
+        let hashes: Vec<u32> = (0..ACTION_COUNT as u32).collect();
+        let bindings: Vec<_> = [182, 183, 218, 219, 220, 221, 222, 223].into_iter().map(|index| Binding {
+            name: format!("action_{index}"), sources: parse_sources(CATALOG[index].2).unwrap(),
+        }).collect();
+        for (vk, yaw) in [(b'A', X), (b'D', B)] {
+            let keys = [KeyState { virtual_key: vk, ..KeyState::default() }];
+            let pad = flight_pad(&bindings, &hashes, &keys, 0);
+            assert_ne!(pad.buttons & yaw, 0);
+            assert_eq!((pad.left_x, pad.left_y), (0.0, 0.0));
+            for index in [221, 222, 223] {
+                assert_ne!(binding_value(&bindings, &hashes, index, &keys, 0), 0.0);
+                assert!(flight_action_uses_pad(Seat::AircraftPilot, hashes[index], &hashes));
+                assert!(!flight_action_uses_pad(Seat::Driver, hashes[index], &hashes));
+            }
+        }
+        for (vk, expected) in [(b'J', -1.0), (b'L', 1.0)] {
+            let keys = [KeyState { virtual_key: vk, ..KeyState::default() }];
+            assert_eq!(flight_pad(&bindings, &hashes, &keys, 0).left_x, expected);
+        }
+        let mut previous = ActionValues::default();
+        previous.insert(hashes[221], 1.0);
+        let mut current = ActionValues::default();
+        let mut writes = Vec::new();
+        transitions(&mut previous, &mut current, &mut writes);
+        assert_eq!(writes, [(hashes[221], 0.0)]);
     }
 
     #[test]
