@@ -89,19 +89,35 @@ fn polygon(points: &[(i32, i32)]) -> gfx::Contour {
 }
 
 fn mouse_shapes(parameter: u32) -> Option<Vec<gfx::ShapeBody>> {
-    if !matches!(parameter, 0x1000..=0x1002 | 0x1008 | 0x1009) { return None; }
-    let outline = polygon(&[(440, 320), (840, 320), (925, 400), (925, 960), (845, 1070), (435, 1070), (355, 960), (355, 400)]);
-    let inner = polygon(&[(465, 390), (815, 390), (855, 435), (855, 930), (805, 1000), (475, 1000), (425, 930), (425, 435)]);
-    let divider = polygon(&[(620, 390), (660, 390), (660, 640), (620, 640)]);
-    let highlight = match parameter {
-        0x1000 => polygon(&[(440, 410), (605, 410), (605, 620), (425, 620), (425, 435)]),
-        0x1001 => polygon(&[(675, 410), (840, 410), (855, 435), (855, 620), (675, 620)]),
-        _ => polygon(&[(605, 420), (675, 420), (675, 555), (605, 555)]),
+    let vk = match parameter {
+        0x1000 => Some(0x01), 0x1001 => Some(0x02), 0x1002 => Some(0x04),
+        0x1003 => Some(0x05), 0x1004 => Some(0x06), _ => None,
     };
-    let mut marks = vec![divider, highlight];
-    if parameter == 0x1008 { marks.push(polygon(&[(640, 110), (525, 240), (590, 240), (590, 300), (690, 300), (690, 240), (755, 240)])); }
-    if parameter == 0x1009 { marks.push(polygon(&[(590, 110), (690, 110), (690, 170), (755, 170), (640, 300), (525, 170), (590, 170)])); }
-    Some(vec![gfx::shape(0, WHITE, &[cap()])?, gfx::shape(0, BLACK, &[outline])?, gfx::shape(0, WHITE, &[inner])?, gfx::shape(0, BLACK, &marks)?])
+    if let Some(vk) = vk {
+        let button = super::mouse_icons::MouseButton::from_virtual_key(vk)?;
+        return super::mouse_icons::render_mouse_icon(button, &[0, 0, 0]);
+    }
+    let up = match parameter { 0x1008 => true, 0x1009 => false, _ => return None };
+    let mouse = super::mouse_icons::layers(super::mouse_icons::MouseButton::Middle);
+    let scale = |contour: &gfx::Contour| contour.map(|point| gfx::Point {
+        x: 640 + (point.x - 640) * 7 / 10,
+        y: 640 + (point.y - 640) * 7 / 10,
+    });
+    let (outer, inner) = if up {
+        (polygon(&[(640, 32), (430, 190), (850, 190)]), polygon(&[(640, 68), (512, 166), (768, 166)]))
+    } else {
+        (polygon(&[(430, 1090), (640, 1248), (850, 1090)]), polygon(&[(512, 1114), (640, 1212), (768, 1114)]))
+    };
+    let mut casing: Vec<_> = mouse.casing.iter().map(scale).collect();
+    casing.push(outer);
+    let panels: Vec<_> = mouse.inactive.iter().map(scale).collect();
+    let mut active: Vec<_> = mouse.active.iter().map(scale).collect();
+    active.push(inner);
+    Some(vec![
+        gfx::shape(0, super::mouse_icons::CASING_BLACK, &casing)?,
+        gfx::shape(0, super::mouse_icons::INACTIVE_WHITE, &panels)?,
+        gfx::shape(0, super::mouse_icons::ACCENT_PINK, &active)?,
+    ])
 }
 
 fn key_cluster(letters: [char; 4], glyphs: &HashMap<char, Glyph>) -> Option<Vec<gfx::ShapeBody>> {
@@ -463,10 +479,14 @@ mod tests {
 
     #[test]
     fn mouse_buttons_and_wheels_use_vector_shapes() {
-        for parameter in [0x1000, 0x1001, 0x1002, 0x1008, 0x1009] {
-            assert_eq!(mouse_shapes(parameter).unwrap().len(), 4);
+        use super::super::mouse_icons::{MouseButton, render_mouse_icon};
+        for (parameter, button) in [(0x1000, MouseButton::Left), (0x1001, MouseButton::Right),
+            (0x1002, MouseButton::Middle), (0x1003, MouseButton::Back), (0x1004, MouseButton::Forward)] {
+            assert_eq!(mouse_shapes(parameter), render_mouse_icon(button, &[0, 0, 0]));
         }
-        assert!(mouse_shapes(0x1003).is_none());
+        for parameter in [0x1008, 0x1009] { assert_eq!(mouse_shapes(parameter).unwrap().len(), 3); }
+        assert_ne!(mouse_shapes(0x1008), mouse_shapes(0x1009));
+        assert!(mouse_shapes(0x1005).is_none());
     }
 
     #[test]
