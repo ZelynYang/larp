@@ -1576,9 +1576,9 @@ pub(super) fn direct_pad(keys: &[KeyState], buttons: u32, seat: crate::vehicle::
 
 pub(crate) unsafe fn install(hash: &str, base: usize) -> Result<(), String> {
     let mode = mouse::controls_mode();
-    if !matches!(mode, mouse::ControlsMode::Auto | mouse::ControlsMode::Direct) { return Ok(()); }
+    if mode != mouse::ControlsMode::Direct { return Ok(()); }
     if hash != "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93" {
-        return if mode == mouse::ControlsMode::Auto { Ok(()) } else { Err("direct action bindings are unsupported for this game build".into()) };
+        return Err("direct action bindings are unsupported for this game build".into());
     }
     mouse::validate_actions()?;
     // SAFETY: the original title hash identifies the read-only action table.
@@ -1588,7 +1588,6 @@ pub(crate) unsafe fn install(hash: &str, base: usize) -> Result<(), String> {
     // SAFETY: the helper checks the original call target before patching it.
     unsafe { larp_loader::callhook::redirect_call(base + UPDATE_CALL, base + UPDATE_TARGET, frame).map_err(|e| e.to_string())?; }
     BASE.store(base, Ordering::Release);
-    if mode == mouse::ControlsMode::Auto { mouse::enable_auto_direct(); }
     Ok(())
 }
 
