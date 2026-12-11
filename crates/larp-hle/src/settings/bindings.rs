@@ -50,8 +50,8 @@ pub(super) const ROWS: &[Row] = &[
     Row { scene: "bindings.scene.driving", category: "bindings.category.weapons", label: "bindings.action.vehicle_aim", actions: &[162, 186], axis: None, double_tap: false },
     Row { scene: "bindings.scene.flight", category: "bindings.category.movement", label: "bindings.action.throttle_up", actions: &[178], axis: None, double_tap: false },
     Row { scene: "bindings.scene.flight", category: "bindings.category.movement", label: "bindings.action.throttle_down", actions: &[179], axis: None, double_tap: false },
-    Row { scene: "bindings.scene.flight", category: "bindings.category.movement", label: "bindings.action.yaw_left", actions: &[182], axis: None, double_tap: false },
-    Row { scene: "bindings.scene.flight", category: "bindings.category.movement", label: "bindings.action.yaw_right", actions: &[183], axis: None, double_tap: false },
+    Row { scene: "bindings.scene.flight", category: "bindings.category.movement", label: "bindings.action.yaw_left", actions: &[182, 184], axis: None, double_tap: false },
+    Row { scene: "bindings.scene.flight", category: "bindings.category.movement", label: "bindings.action.yaw_right", actions: &[183, 185], axis: None, double_tap: false },
     Row { scene: "bindings.scene.flight", category: "bindings.category.movement", label: "bindings.action.roll_left", actions: &[219], axis: Some((218, -1.0)), double_tap: false },
     Row { scene: "bindings.scene.flight", category: "bindings.category.movement", label: "bindings.action.roll_right", actions: &[220], axis: Some((218, 1.0)), double_tap: false },
     Row { scene: "bindings.scene.flight", category: "bindings.category.movement", label: "bindings.action.pitch_up", actions: &[226], axis: Some((224, -1.0)), double_tap: false },
@@ -178,7 +178,8 @@ mod tests {
             assert!(row.edits(Some("K"), |_| String::new()).iter().all(|(_, value)| value == "K"));
         }
         assert!(ROWS.iter().all(|row| !matches!(row.label, "bindings.action.radio_next" | "bindings.action.radio_prev")));
-        for index in [77, 101, 102, 122, 150, 153, 677] { assert_eq!(actions::binding_default(index), "E"); }
+        assert_eq!(actions::binding_default(77), "E");
+        for index in [101, 102, 122, 150, 153, 677] { assert_eq!(actions::binding_default(index), "F"); }
     }
 
     #[test]
@@ -195,10 +196,11 @@ mod tests {
     #[test]
     fn interaction_edits_all_context_actions_and_sprint_shows_double_tap() {
         let interact = ROWS.iter().find(|r| r.actions.contains(&122)).unwrap();
-        let edits = interact.edits(Some("F"), |_| "E".into());
-        assert!(edits.contains(&(677, "F".into())));
-        assert!(edits.iter().all(|(_, v)| v == "F"));
-        assert!(interact.edits(None, |_| "F".into()).contains(&(677, "E".into())));
+        assert_eq!(interact.display_with(|i| actions::binding_default(i).into()), "F");
+        let edits = interact.edits(Some("E"), |_| "F".into());
+        assert!(edits.contains(&(677, "E".into())));
+        assert!(edits.iter().all(|(_, v)| v == "E"));
+        assert!(interact.edits(None, |_| "E".into()).contains(&(677, "F".into())));
         let sprint = ROWS.iter().find(|r| r.double_tap).unwrap();
         assert_eq!(sprint.display_with(|_| "Shift".into()), "Shift + Shift");
         assert_eq!(sprint.display_with(|_| "K".into()), "K + K");
@@ -236,5 +238,11 @@ mod tests {
         assert_eq!(defaults(220), "L");
         assert_eq!(defaults(225), "K");
         assert_eq!(defaults(226), "I");
+        for (label, indices, value) in [("bindings.action.yaw_left", &[182, 184][..], "A"), ("bindings.action.yaw_right", &[183, 185][..], "D")] {
+            let row = ROWS.iter().find(|row| row.label == label).unwrap();
+            assert_eq!(row.actions, indices);
+            assert!(indices.iter().all(|&index| defaults(index) == value));
+            assert_eq!(row.edits(Some("K"), defaults), indices.iter().map(|&index| (index, "K".to_owned())).collect::<Vec<_>>());
+        }
     }
 }

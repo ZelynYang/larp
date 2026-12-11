@@ -20,7 +20,7 @@ mod mouse_icons;
 mod playstation;
 mod actions;
 
-pub use actions::{vehicle_registration_prompt, radar_location_prompt, minigame_trigger_prompt, phone_button_actions, photo_button_actions, update_action_keys, use_action_keys, vehicle_audio_actions};
+pub use actions::{aircraft_prompts, wheel_heal_prompt, vehicle_registration_prompt, radar_location_prompt, minigame_trigger_prompt, phone_button_actions, photo_button_actions, update_action_keys, use_action_keys, vehicle_audio_actions};
 
 /// What the icon movie's button pictures become.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

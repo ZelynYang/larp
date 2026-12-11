@@ -34,6 +34,8 @@ static DRAWN: OnceLock<HashSet<u32>> = OnceLock::new();
 static READY: AtomicBool = AtomicBool::new(false);
 static MINIGAME_TRIGGER: AtomicBool = AtomicBool::new(false);
 static RADAR_LOCATION: AtomicBool = AtomicBool::new(false);
+static WHEEL_HEAL_PROMPT: AtomicBool = AtomicBool::new(false);
+static AIRCRAFT_PROMPTS: AtomicBool = AtomicBool::new(false);
 static VEHICLE_REGISTRATION: AtomicBool = AtomicBool::new(false);
 static PHONE_BUTTONS: RwLock<Option<[u32; 4]>> = RwLock::new(None);
 static PHOTO_BUTTONS: RwLock<Option<[u32; 8]>> = RwLock::new(None);
@@ -62,6 +64,10 @@ pub fn vehicle_audio_actions(actions: Option<[u32; 6]>) {
 }
 
 pub fn vehicle_registration_prompt(active: bool) { VEHICLE_REGISTRATION.store(active, Ordering::Release); }
+
+pub fn aircraft_prompts(active: bool) { AIRCRAFT_PROMPTS.store(active, Ordering::Release); }
+
+pub fn wheel_heal_prompt(active: bool) { WHEEL_HEAL_PROMPT.store(active, Ordering::Release); }
 
 pub fn radar_location_prompt(active: bool) { RADAR_LOCATION.store(active, Ordering::Release); }
 
@@ -243,6 +249,8 @@ pub(super) fn input_icons(token: &[u8], mut group: impl FnMut(&[u8]) -> Option<V
     let bindings = BINDINGS.get()?;
     if !READY.load(Ordering::Acquire) || !(bindings.active)() { return None; }
     let sources = bindings.snapshot();
+    if let Some(icons) = aircraft_selection(token, AIRCRAFT_PROMPTS.load(Ordering::Acquire), &sources, DRAWN.get()?) { return Some(icons); }
+    if let Some(icons) = wheel_heal_selection(token, WHEEL_HEAL_PROMPT.load(Ordering::Acquire), &sources, DRAWN.get()?) { return Some(icons); }
     if token == b"INPUT_37" && minigame_trigger_active() && DRAWN.get()?.contains(&MOUSE_LEFT) {
         return Some(vec![FIRST_ICON + MOUSE_LEFT]);
     }
@@ -254,6 +262,11 @@ pub(super) fn input_icons(token: &[u8], mut group: impl FnMut(&[u8]) -> Option<V
     let vehicle = *VEHICLE_AUDIO_ACTIONS.read().unwrap_or_else(|e| e.into_inner());
     if let Some(icons) = vehicle_audio_token(token, vehicle, &sources, DRAWN.get()?, &mut group) { return Some(icons); }
     select(token, &sources, DRAWN.get()?, group)
+}
+
+fn wheel_heal_selection(token: &[u8], active: bool, bindings: &HashMap<u32, Vec<u32>>, drawn: &HashSet<u32>) -> Option<Vec<u32>> {
+    if !active || !matches!(token, b"INPUT_GAME_MENU_OPTION" | b"INPUTHC_0xfbd7b3e6") { return None; }
+    select(b"INPUTHC_0x4fa794df", bindings, drawn, |_| None)
 }
 
 fn vehicle_audio_token(token: &[u8], actions: Option<[u32; 6]>, bindings: &HashMap<u32, Vec<u32>>, drawn: &HashSet<u32>, group: &mut impl FnMut(&[u8]) -> Option<Vec<u32>>) -> Option<Vec<u32>> {
@@ -281,6 +294,26 @@ fn vehicle_audio_keys(actions: [u32; 6], bindings: &HashMap<u32, Vec<u32>>, draw
         if !icons.contains(&icon) && icons.len() < MAX_ICONS { icons.push(icon); }
     }
     if icons.is_empty() { icons.push(UNBOUND_ICON); }
+    Some(icons)
+}
+
+fn aircraft_selection(token: &[u8], active: bool, bindings: &HashMap<u32, Vec<u32>>, drawn: &HashSet<u32>) -> Option<Vec<u32>> {
+    if !active { return None; }
+    let mut icons = Vec::new();
+    for part in token.split(|&b| b == b',') {
+        let source = if part.eq_ignore_ascii_case(b"INPUT_VEH_PLANE_THROTTLE_UP") || part.eq_ignore_ascii_case(b"INPUTHC_0x0a51c67e") {
+            b"INPUTHC_0x7232bab3".as_slice()
+        } else if part.eq_ignore_ascii_case(b"INPUT_VEH_PLANE_PITCH_UP_ONLY") || part.eq_ignore_ascii_case(b"INPUTHC_0x6a924faf") {
+            b"INPUTHC_0x6280ba1a".as_slice()
+        } else if part.eq_ignore_ascii_case(b"INPUT_VEH_PLANE_YAW_LEFT") || part.eq_ignore_ascii_case(b"INPUTHC_0xa8d423c5") {
+            b"INPUTHC_0x31589ad1".as_slice()
+        } else if part.eq_ignore_ascii_case(b"INPUT_VEH_PLANE_YAW_RIGHT") || part.eq_ignore_ascii_case(b"INPUTHC_0x74906321") {
+            b"INPUTHC_0xbd143fc6".as_slice()
+        } else { return None };
+        for icon in select(source, bindings, drawn, |_| None)? {
+            if !icons.contains(&icon) && icons.len() < MAX_ICONS { icons.push(icon); }
+        }
+    }
     Some(icons)
 }
 
@@ -493,6 +526,38 @@ mod tests {
     fn vehicle_registration_icons_keep_controller_mappings() {
         assert_eq!(vehicle_registration_selection(&[31, 34, 36, 30]), Some(vec![10000, 10001, 10002, 30]));
         assert_eq!(vehicle_registration_selection(&[30]), None);
+    }
+
+    #[test]
+    fn aircraft_prompts_follow_throttle_and_pitch_up_bindings() {
+        let mut bindings = HashMap::from([(0x7232_bab3, vec![u32::from(b'W')]), (0x6280_ba1a, vec![u32::from(b'K')]),
+            (0x3158_9ad1, vec![u32::from(b'A')]), (0xbd14_3fc6, vec![u32::from(b'D')])]);
+        let drawn = HashSet::from([u32::from(b'W'), u32::from(b'K'), u32::from(b'Z'), u32::from(b'A'), u32::from(b'D')]);
+        for token in [b"INPUT_VEH_PLANE_THROTTLE_UP".as_slice(), b"INPUTHC_0x0a51c67e".as_slice()] {
+            assert_eq!(aircraft_selection(token, true, &bindings, &drawn), Some(vec![FIRST_ICON + u32::from(b'W')]));
+            assert_eq!(aircraft_selection(token, false, &bindings, &drawn), None);
+        }
+        assert_eq!(aircraft_selection(b"INPUT_VEH_PLANE_PITCH_UP_ONLY", true, &bindings, &drawn), Some(vec![FIRST_ICON + u32::from(b'K')]));
+        assert_eq!(aircraft_selection(b"INPUTHC_0x6a924faf", true, &bindings, &drawn), Some(vec![FIRST_ICON + u32::from(b'K')]));
+        bindings.insert(0x6280_ba1a, vec![u32::from(b'Z')]);
+        assert_eq!(aircraft_selection(b"INPUT_VEH_PLANE_PITCH_UP_ONLY", true, &bindings, &drawn), Some(vec![FIRST_ICON + u32::from(b'Z')]));
+        assert_eq!(aircraft_selection(b"INPUT_VEH_PLANE_YAW_LEFT,INPUT_VEH_PLANE_YAW_RIGHT", true, &bindings, &drawn), Some(vec![FIRST_ICON + u32::from(b'A'), FIRST_ICON + u32::from(b'D')]));
+        assert_eq!(aircraft_selection(b"INPUTHC_0xa8d423c5", true, &bindings, &drawn), Some(vec![FIRST_ICON + u32::from(b'A')]));
+        assert_eq!(aircraft_selection(b"INPUTHC_0x74906321", true, &bindings, &drawn), Some(vec![FIRST_ICON + u32::from(b'D')]));
+        assert_eq!(aircraft_selection(b"INPUT_ATTACK", true, &bindings, &drawn), None);
+    }
+
+    #[test]
+    fn wheel_healing_prompt_follows_the_actual_shortcut_binding() {
+        let mut bindings = HashMap::from([(0x4fa7_94df, vec![u32::from(b'R')]), (0xfbd7_b3e6, vec![0x20])]);
+        let drawn = HashSet::from([u32::from(b'R'), u32::from(b'Z'), 0x20]);
+        for token in [b"INPUT_GAME_MENU_OPTION".as_slice(), b"INPUTHC_0xfbd7b3e6".as_slice()] {
+            assert_eq!(wheel_heal_selection(token, true, &bindings, &drawn), Some(vec![FIRST_ICON + u32::from(b'R')]));
+            assert_eq!(wheel_heal_selection(token, false, &bindings, &drawn), None);
+        }
+        bindings.insert(0x4fa7_94df, vec![u32::from(b'Z')]);
+        assert_eq!(wheel_heal_selection(b"INPUT_GAME_MENU_OPTION", true, &bindings, &drawn), Some(vec![FIRST_ICON + u32::from(b'Z')]));
+        assert_eq!(wheel_heal_selection(b"INPUT_GAME_MENU_ACCEPT", true, &bindings, &drawn), None);
     }
 
     #[test]

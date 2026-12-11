@@ -107,8 +107,8 @@ pub(crate) const CATALOG: &[(&str, &str, &str, &str, &[&str])] = &[
     ("input_iron_sight", "[098] Iron Sight", "WheelUp", "Action 98. PC convention; not individually gameplay-verified.", &["action_98"]),
     ("input_aim_in_air", "[099] Aim In Air", "U", "Action 99. PC convention; not individually gameplay-verified.", &["action_99"]),
     ("input_switch_firing_mode", "[100] Switch Firing Mode", "B", "Action 100. PC convention; not individually gameplay-verified.", &["action_100"]),
-    ("input_context", "[101] Context", "E", "Action 101. PC convention; not individually gameplay-verified.", &["action_101"]),
-    ("input_context_secondary", "[102] Context Secondary", "E", "Action 102. PC convention; not individually gameplay-verified.", &["action_102"]),
+    ("input_context", "[101] Context", "F", "Action 101. PC convention; not individually gameplay-verified.", &["action_101"]),
+    ("input_context_secondary", "[102] Context Secondary", "F", "Action 102. PC convention; not individually gameplay-verified.", &["action_102"]),
     ("input_weapon_special", "[103] Weapon Special", "F", "Action 103. PC convention; not individually gameplay-verified.", &["action_103"]),
     ("input_weapon_special_two", "[104] Weapon Special Two", "E", "Action 104. PC convention; not individually gameplay-verified.", &["action_104"]),
     ("input_dive", "[105] Dive", "Q", "Action 105. PC convention; not individually gameplay-verified.", &["action_105"]),
@@ -128,7 +128,7 @@ pub(crate) const CATALOG: &[(&str, &str, &str, &str, &[&str])] = &[
     ("action_119", "[119] Unidentified action", "F", "Action 119. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3004; independently editable.", &[]),
     ("action_120", "[120] Unidentified action", "Space", "Action 120. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3006; independently editable.", &[]),
     ("action_121", "[121] Unidentified action", "Backspace", "Action 121. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3005; independently editable.", &[]),
-    ("input_dynamic_scenario", "[122] Dynamic Scenario", "E", "Action 122. PC convention; not individually gameplay-verified.", &["action_122"]),
+    ("input_dynamic_scenario", "[122] Dynamic Scenario", "F", "Action 122. PC convention; not individually gameplay-verified.", &["action_122"]),
     ("action_123", "[123] Unidentified action", "Backspace", "Action 123. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3005; independently editable.", &[]),
     ("input_player_menu", "[124] Player Menu", "L", "Action 124. PC convention; not individually gameplay-verified.", &["action_124"]),
     ("action_125", "[125] Unidentified action", "V", "Action 125. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x300e; independently editable.", &[]),
@@ -156,10 +156,10 @@ pub(crate) const CATALOG: &[(&str, &str, &str, &str, &[&str])] = &[
     ("input_context_a", "[147] Context A", "Space", "Action 147. PC convention; not individually gameplay-verified.", &["action_147"]),
     ("input_context_b", "[148] Context B", "B", "Action 148. PC convention; not individually gameplay-verified.", &["action_148"]),
     ("input_context_x", "[149] Context X", "R", "Action 149. PC convention; not individually gameplay-verified.", &["action_149"]),
-    ("input_context_y", "[150] Context Y", "E", "Action 150. PC convention; not individually gameplay-verified.", &["action_150"]),
+    ("input_context_y", "[150] Context Y", "F", "Action 150. PC convention; not individually gameplay-verified.", &["action_150"]),
     ("input_context_lt", "[151] Context Lt", "Mouse2", "Action 151. PC convention; not individually gameplay-verified.", &["action_151"]),
     ("input_context_rt", "[152] Context Rt", "Mouse1", "Action 152. PC convention; not individually gameplay-verified.", &["action_152"]),
-    ("input_context_action", "[153] Context Action", "E", "Action 153. PC convention; not individually gameplay-verified.", &["action_153"]),
+    ("input_context_action", "[153] Context Action", "F", "Action 153. PC convention; not individually gameplay-verified.", &["action_153"]),
     ("input_veh_move_lr", "[154] Veh Move Lr", "D, -A", "Action 154. PC convention; not individually gameplay-verified.", &["action_154"]),
     ("input_veh_move_ud", "[155] Veh Move Ud", "S, -W", "Action 155. PC convention; not individually gameplay-verified.", &["action_155"]),
     ("input_veh_move_up_only", "[156] Veh Move Up Only", "W", "Action 156. PC convention; not individually gameplay-verified.", &["action_156"]),
@@ -190,8 +190,8 @@ pub(crate) const CATALOG: &[(&str, &str, &str, &str, &[&str])] = &[
     ("action_181", "[181] Unidentified action", "Mouse2", "Action 181. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3009; independently editable.", &[]),
     ("input_veh_fly_yaw_left", "[182] Veh Fly Yaw Left", "A", "Action 182. PC convention; not individually gameplay-verified.", &["action_182"]),
     ("input_veh_fly_yaw_right", "[183] Veh Fly Yaw Right", "D", "Action 183. PC convention; not individually gameplay-verified.", &["action_183"]),
-    ("action_184", "[184] Unidentified action", "R", "Action 184. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3007; independently editable.", &[]),
-    ("action_185", "[185] Unidentified action", "Backspace", "Action 185. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3005; independently editable.", &[]),
+    ("action_184", "[184] Plane Yaw Left", "A", "Action 184. Plane-specific left yaw input.", &[]),
+    ("action_185", "[185] Plane Yaw Right", "D", "Action 185. Plane-specific right yaw input.", &[]),
     ("input_veh_passenger_aim", "[186] Veh Passenger Aim", "Mouse2", "Action 186. PC convention; not individually gameplay-verified.", &["action_186"]),
     ("input_veh_passenger_attack", "[187] Veh Passenger Attack", "Mouse1", "Action 187. PC convention; not individually gameplay-verified.", &["action_187"]),
     ("input_veh_stunt_ud", "[188] Veh Stunt Ud", "Num5, -Num8", "Action 188. PC convention; not individually gameplay-verified.", &["action_188"]),
@@ -683,7 +683,7 @@ pub(crate) const CATALOG: &[(&str, &str, &str, &str, &[&str])] = &[
     ("action_674", "[674] Unidentified action", "Esc", "Action 674. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x300f; independently editable.", &[]),
     ("input_pc_free_look", "[675] Pc Free Look", "Alt, Mouse3", "Action 675. PC convention; not individually gameplay-verified.", &["action_675"]),
     ("input_frontend_keymapping_cancel", "[676] Frontend Keymapping Cancel", "Backspace", "Action 676. PC convention; not individually gameplay-verified.", &["action_676"]),
-    ("action_677", "[677] Unidentified action", "E", "Action 677. Used by a context interaction prompt; individual interactions need gameplay verification.", &[]),
+    ("action_677", "[677] Unidentified action", "F", "Action 677. Used by a context interaction prompt; individual interactions need gameplay verification.", &[]),
     ("action_678", "[678] Unidentified action", "Space", "Action 678. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3006; independently editable.", &[]),
     ("action_679", "[679] Unidentified action", "R", "Action 679. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3007; independently editable.", &[]),
     ("action_680", "[680] Unidentified action", "F", "Action 680. Meaning unverified. Suggested PC binding inferred from native input source(s) 0x3004; independently editable.", &[]),
@@ -1094,7 +1094,7 @@ const CONTEXT_USER: usize = 0x0ab7_a315;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
-enum Scene { #[default] Normal, Photo, Document, Phone, VehicleAudio, PhotoDialog, FrontendDialog, Radar, VehicleRegistration }
+enum Scene { #[default] Normal, Photo, Document, Phone, VehicleAudio, PhotoDialog, FrontendDialog, Radar, VehicleRegistration, LadderRepair, OnFootShop }
 
 static CURRENT_SCENE: AtomicU8 = AtomicU8::new(Scene::Normal as u8);
 static PUZZLE_MODE: AtomicU8 = AtomicU8::new(0);
@@ -1174,16 +1174,48 @@ fn scene_from_contexts(contexts: &[u32]) -> Scene {
     else if contexts.contains(&name_hash("PhotoMode")) { Scene::Photo }
     else if contexts.contains(&name_hash("DocumentMenus")) { Scene::Document }
     else if contexts.iter().any(|h| [0x908c_e3b8, 0xeac5_f72d, 0x8887_6a14, 0x3086_6295, 0x7f93_b6f9].contains(h)) { Scene::Phone }
+    else if contexts.contains(&name_hash("OnFoot")) && contexts.contains(&0xed4a_bc4c)
+        && !contexts.contains(&0xa31a_91f2) && !contexts.contains(&0x4418_df2d) && !contexts.contains(&0xd60d_9673) { Scene::OnFootShop }
     else if contexts.contains(&name_hash("InVehicle")) && contexts.contains(&0x2fa3_a5a7) { Scene::VehicleAudio }
     else if contexts.contains(&name_hash("InVehicle")) && contexts.contains(&0xed4a_bc4c)
         && !contexts.contains(&0x4418_df2d) && !contexts.contains(&0xd60d_9673) { Scene::VehicleRegistration }
+    else if contexts.contains(&0xa31a_91f2) && !contexts.contains(&0x4418_df2d) && !contexts.contains(&0xd60d_9673) { Scene::LadderRepair }
     else if contexts.contains(&0x3053_af51) { Scene::Radar }
     else { Scene::Normal }
+}
+
+fn heal_prompt_context(scene: Scene, contexts: &[u32], wheel_active: bool, on_map: bool) -> bool {
+    !on_map && scene == Scene::Normal && !contexts.contains(&0x4418_df2d) && !contexts.contains(&0xd60d_9673)
+        && (wheel_active || contexts.contains(&name_hash("OnFoot")))
+}
+
+fn incoming_phone_call(scene: Scene, contexts: &[u32]) -> bool {
+    scene == Scene::Phone && contexts.contains(&0x4ee8_38ec)
+}
+
+fn phone_action_suppressed(index: usize, phone: bool, incoming_call: bool, wait_release: bool) -> bool {
+    (index == 56 && ((phone && !incoming_call) || wait_release))
+        || (phone && (incoming_call || wait_release) && [375, 387, 397, 426].contains(&index))
+}
+
+#[cfg(test)]
+#[test]
+fn healing_prompt_context_excludes_menus_and_other_scenes() {
+    let on_foot = [name_hash("OnFoot")];
+    assert!(heal_prompt_context(Scene::Normal, &on_foot, false, false));
+    assert!(heal_prompt_context(Scene::Normal, &[], true, false));
+    assert!(!heal_prompt_context(Scene::Normal, &on_foot, false, true));
+    assert!(!heal_prompt_context(Scene::Normal, &[on_foot[0], 0x4418_df2d], true, false));
+    assert!(!heal_prompt_context(Scene::Normal, &[on_foot[0], 0xd60d_9673], true, false));
+    assert!(!heal_prompt_context(Scene::Phone, &on_foot, true, false));
+    assert!(!heal_prompt_context(Scene::Normal, &[], false, false));
 }
 
 fn scene_bindings(scene: Scene, base: &[Binding], hashes: &[u32], custom: &HashMap<String, String>) -> Vec<Binding> {
     let overrides: &[(usize, &str)] = match scene {
         Scene::Normal => &[],
+        Scene::LadderRepair => &[(396, "Space"), (425, "Space")],
+        Scene::OnFootShop => &[(426, "Backspace")],
         Scene::VehicleRegistration => &[(426, "Backspace"), (433, "Q"), (434, "E")],
         Scene::Radar => &[(1, "C"), (362, "M"), (524, "Mouse1"), (854, "Q"), (855, "none")],
         Scene::Photo => &[(6, "L, -J"), (7, "K, -I"), (65, "D, -A"), (66, "S, -W"), (423, "S, -W"), (424, "D, -A"),
@@ -1200,7 +1232,7 @@ fn scene_bindings(scene: Scene, base: &[Binding], hashes: &[u32], custom: &HashM
     for &(index, value) in overrides {
         let Some(target) = hashes.get(index) else { continue };
         if let Some(binding) = result.iter_mut().find(|binding| resolved_hash(&binding.name, hashes) == Some(*target)) {
-            let prefix = match scene { Scene::Photo => "photo", Scene::PhotoDialog => "photo_dialog", Scene::FrontendDialog => "frontend_dialog", Scene::Document => "document", Scene::Phone => "phone", Scene::VehicleAudio => "vehicle_audio", Scene::Radar => "radar", Scene::VehicleRegistration => "vehicle_registration", Scene::Normal => unreachable!() };
+            let prefix = match scene { Scene::Photo => "photo", Scene::PhotoDialog => "photo_dialog", Scene::FrontendDialog => "frontend_dialog", Scene::Document => "document", Scene::Phone => "phone", Scene::VehicleAudio => "vehicle_audio", Scene::Radar => "radar", Scene::VehicleRegistration => "vehicle_registration", Scene::LadderRepair => "ladder_repair", Scene::OnFootShop => "onfoot_shop", Scene::Normal => unreachable!() };
             let named = format!("{prefix}_{}", CATALOG[index].0);
             let numeric = format!("{prefix}_action_{index}");
             let value = custom.get(&named).or_else(|| custom.get(&numeric)).map_or(value, String::as_str);
@@ -1691,6 +1723,7 @@ fn update_with_scratch(scratch: &mut FrameScratch) {
     CURRENT_SCENE.store(scene as u8, Ordering::Release);
     larp_game::prompts::radar_location_prompt(scene == Scene::Radar && enabled);
     larp_game::prompts::vehicle_registration_prompt(scene == Scene::VehicleRegistration && enabled);
+    larp_game::prompts::aircraft_prompts(enabled && seat == crate::vehicle::Seat::AircraftPilot && scene == Scene::Normal && !contexts.contains(&0x4418_df2d));
     let (bindings, _) = effective_bindings(scene, Arc::clone(&base_bindings), hashes);
     larp_game::prompts::minigame_trigger_prompt(minigame_mouse_trigger(&bindings, hashes, puzzle));
     let publication = match PROMPT_PUBLICATION.try_lock() {
@@ -1712,6 +1745,7 @@ fn update_with_scratch(scratch: &mut FrameScratch) {
     let world_mouse = mouse::mouse_captured() && !on_map && crate::mousehook::camera_live();
     let wheel_active = crate::mousehook::is_radial_wheel_active()
         || (mouse::mouse_captured() && native_wheel(&bindings, hashes, action_keys, buttons));
+    larp_game::prompts::wheel_heal_prompt(enabled && heal_prompt_context(scene, contexts, wheel_active, on_map));
     thread_local! {
         static PHOTO_DIALOG: std::cell::RefCell<PhotoDialogGate> = std::cell::RefCell::new(PhotoDialogGate::default());
         static FRONTEND_CONFIRM: std::cell::RefCell<PhotoDialogGate> = std::cell::RefCell::new(PhotoDialogGate::default());
@@ -1721,6 +1755,7 @@ fn update_with_scratch(scratch: &mut FrameScratch) {
     let enter_held = mouse::bound_vk_held(keys, 0, 0x0d);
     let allow_dialog_confirm = FRONTEND_CONFIRM.with(|gate| gate.borrow_mut().allow_cancel(scene == Scene::FrontendDialog, enter_held));
     let phone = scene == Scene::Phone;
+    let incoming_call = incoming_phone_call(scene, contexts);
     let phone_key_held = binding_value(&bindings, hashes, 56, keys, buttons) > 0.0
         || (phone && [375, 387, 397, 426].into_iter().any(|index| binding_value(&bindings, hashes, index, keys, buttons) > 0.0));
     let phone_wait_release = PHONE_TOGGLE.with(|gate| gate.borrow_mut().update(phone, phone_key_held));
@@ -1736,8 +1771,8 @@ fn update_with_scratch(scratch: &mut FrameScratch) {
             if !allow_dialog_cancel && Some(hash) == hashes.get(671).copied() { continue; }
             if !allow_dialog_confirm && Some(hash) == hashes.get(670).copied() { continue; }
             if scene == Scene::FrontendDialog && Some(hash) == hashes.get(674).copied() { continue; }
-            if (phone || phone_wait_release) && Some(hash) == hashes.get(56).copied() { continue; }
-            if phone && phone_wait_release && [375, 387, 397, 426].into_iter().any(|index| Some(hash) == hashes.get(index).copied()) { continue; }
+            if [56, 375, 387, 397, 426].into_iter().any(|index| Some(hash) == hashes.get(index).copied()
+                && phone_action_suppressed(index, phone, incoming_call, phone_wait_release)) { continue; }
             if scene == Scene::VehicleAudio && [393, 443, 444, 450, 799, 800, 825, 826, 828, 829]
                 .into_iter().any(|index| Some(hash) == hashes.get(index).copied()) { continue; }
             if [25, 74, 560].into_iter().any(|index| Some(hash) == hashes.get(index).copied()) { continue; }
@@ -1840,6 +1875,38 @@ mod tests {
         ] {
             assert_eq!((CATALOG[index].0, CATALOG[index].2), (name, value));
         }
+    }
+
+    #[test]
+    fn on_foot_shop_back_uses_backspace_without_changing_pause_menu() {
+        let hashes: Vec<u32> = (0..ACTION_COUNT as u32).collect();
+        let base = vec![Binding { name: "action_426".to_owned(), sources: parse_sources("Esc").unwrap() }];
+        let contexts = [name_hash("OnFoot"), name_hash("NoPlayerControl"), name_hash("ShopCatalogue"), 0xed4a_bc4c];
+        assert_eq!(scene_from_contexts(&contexts), Scene::OnFootShop);
+        assert_eq!(scene_from_contexts(&[name_hash("OnFoot"), 0xed4a_bc4c]), Scene::OnFootShop);
+        assert_eq!(scene_from_contexts(&[name_hash("OnFoot"), name_hash("ShopCatalogue")]), Scene::Normal);
+        let mut pause = contexts.to_vec(); pause.push(0x4418_df2d);
+        assert_eq!(scene_from_contexts(&pause), Scene::Normal);
+        assert_eq!(scene_from_contexts(&[name_hash("OnFoot"), 0xed4a_bc4c, 0xd60d_9673]), Scene::Normal);
+        assert_eq!(scene_from_contexts(&[name_hash("OnFoot"), 0xed4a_bc4c, 0xa31a_91f2]), Scene::LadderRepair);
+        let shop = scene_bindings(Scene::OnFootShop, &base, &hashes, &HashMap::new());
+        assert_eq!(target_binding(&shop, &hashes, 426).unwrap().sources, parse_sources("Backspace").unwrap());
+        assert_eq!(binding_prompts(&shop, &hashes).into_iter().find(|(hash, _)| *hash == 426).unwrap().1, [0x08]);
+        assert_eq!(scene_bindings(Scene::Normal, &base, &hashes, &HashMap::new()), base);
+    }
+
+    #[test]
+    fn ladder_repair_accept_uses_space_without_changing_regular_menus() {
+        let hashes: Vec<u32> = (0..ACTION_COUNT as u32).collect();
+        let base: Vec<Binding> = [396, 425].into_iter().map(|index| Binding { name: format!("action_{index}"), sources: parse_sources("Enter").unwrap() }).collect();
+        assert_eq!(scene_from_contexts(&[name_hash("OnFoot"), 0xa31a_91f2]), Scene::LadderRepair);
+        assert_eq!(scene_from_contexts(&[name_hash("OnFoot"), 0xa31a_91f2, 0x4418_df2d]), Scene::Normal);
+        let repair = scene_bindings(Scene::LadderRepair, &base, &hashes, &HashMap::new());
+        for index in [396, 425] {
+            assert_eq!(target_binding(&repair, &hashes, index).unwrap().sources, parse_sources("Space").unwrap());
+            assert_eq!(binding_value(&repair, &hashes, index, &[KeyState { virtual_key: 0x20, ..KeyState::default() }], 0), 1.0);
+        }
+        assert_eq!(scene_bindings(Scene::Normal, &base, &hashes, &HashMap::new()), base);
     }
 
     #[test]
@@ -1990,6 +2057,21 @@ mod tests {
         assert!(gate.update(false, true));
         assert!(!gate.update(false, false));
         assert!(!gate.update(false, true));
+    }
+
+    #[test]
+    fn incoming_call_allows_phone_action_without_sending_phone_cancel() {
+        let contexts = [0xeac5_f72d, 0x4ee8_38ec];
+        assert!(incoming_phone_call(scene_from_contexts(&contexts), &contexts));
+        assert!(!incoming_phone_call(Scene::Normal, &contexts));
+        assert!(!incoming_phone_call(Scene::Phone, &[0xeac5_f72d]));
+        assert!(!phone_action_suppressed(56, true, true, false));
+        assert!(phone_action_suppressed(56, true, true, true));
+        assert!(phone_action_suppressed(56, true, false, false));
+        for index in [375, 387, 397, 426] {
+            assert!(phone_action_suppressed(index, true, true, false));
+            assert!(!phone_action_suppressed(index, true, false, false));
+        }
     }
 
     #[test]
